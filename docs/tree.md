@@ -1,6 +1,6 @@
 # reliefweb-mcp-server - Directory Structure
 
-Generated on: 2026-11-18 05:36:15
+Generated on: 2026-12-21 16:40:32
 
 ```text
 reliefweb-mcp-server/
@@ -180,6 +180,7 @@ reliefweb-mcp-server/
 │   │   └── reliefweb/
 │   │       ├── date-utils.ts
 │   │       ├── reliefweb-service.ts
+│   │       ├── report-facets.ts
 │   │       ├── types.ts
 │   │       ├── upstream-errors.ts
 │   │       └── vocabularies.ts
@@ -204,17 +205,20 @@ reliefweb-mcp-server/
 │   │   └── vocabularies.test.ts
 │   └── tools/
 │       ├── country-codes.test.ts
+│       ├── disaster-types.test.ts
 │       ├── get-country.tool.test.ts
 │       ├── get-disaster.tool.test.ts
 │       ├── get-job.tool.test.ts
 │       ├── get-report.tool.test.ts
 │       ├── get-training.tool.test.ts
+│       ├── input-aliases.test.ts
 │       ├── limits.test.ts
 │       ├── list-countries.tool.test.ts
 │       ├── list-sources.tool.test.ts
 │       ├── markdown-parity.test.ts
 │       ├── pagination.test.ts
 │       ├── query-recovery.tool.test.ts
+│       ├── report-facets.test.ts
 │       ├── search-disasters.tool.test.ts
 │       ├── search-jobs.tool.test.ts
 │       ├── search-reports-edge.tool.test.ts
@@ -247,6 +251,7 @@ reliefweb-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
