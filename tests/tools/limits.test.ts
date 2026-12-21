@@ -124,7 +124,11 @@ describe('shared clamping policy', () => {
 
     expect(counter.add).toHaveBeenCalledTimes(2);
     expect(createdCounters).toEqual([
-      ['reliefweb.limit.clamps', 'Page limits reduced to the supported ceiling', '{clamps}'],
+      [
+        'reliefweb.limit.clamps',
+        'Page and facet limits reduced to the supported ceiling',
+        '{clamps}',
+      ],
     ]);
   });
 
@@ -137,6 +141,31 @@ describe('shared clamping policy', () => {
 });
 
 describe('search/list wiring', () => {
+  it('logs and counts each over-cap facet once', async () => {
+    const ctx = createMockContext({ errors: reliefwebSearchReports.errors });
+    const info = vi.spyOn(ctx.log, 'info');
+    await reliefwebSearchReports.handler(
+      reliefwebSearchReports.input.parse({
+        facets: [
+          { field: 'theme.name', limit: 100 },
+          { field: 'date.original', limit: 101 },
+          { field: 'format.name', limit: 102 },
+        ],
+      }),
+      ctx,
+    );
+    expect(counter.add).toHaveBeenCalledTimes(2);
+    expect(info.mock.calls.filter(([name]) => name === 'ReliefWeb facet limit clamped')).toEqual([
+      [
+        'ReliefWeb facet limit clamped',
+        { tool: 'reliefweb_search_reports', field: 'date.original', requested: 101, applied: 100 },
+      ],
+      [
+        'ReliefWeb facet limit clamped',
+        { tool: 'reliefweb_search_reports', field: 'format.name', requested: 102, applied: 100 },
+      ],
+    ]);
+  });
   const tools = [
     [reliefwebSearchReports, service.searchReports],
     [reliefwebSearchJobs, service.searchJobs],

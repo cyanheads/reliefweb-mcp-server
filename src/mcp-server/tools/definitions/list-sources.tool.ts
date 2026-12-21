@@ -23,6 +23,7 @@ export const reliefwebListSources = tool('reliefweb_list_sources', {
     'Returns short names, types, and URLs. ' +
     'Use the shortname value with the source filter in reliefweb_search_reports, reliefweb_search_jobs, and reliefweb_search_training.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
     text: z
       .string()

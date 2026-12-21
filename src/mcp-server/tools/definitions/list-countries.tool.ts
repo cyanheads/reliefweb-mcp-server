@@ -21,6 +21,7 @@ export const reliefwebListCountries = tool('reliefweb_list_countries', {
   description:
     'List the countries and territories tracked by ReliefWeb, with the ISO3 code and humanitarian status of each. Set text to look a country up by name (text: "Syria" returns SYR) instead of reading the full listing, and crisis_only=true to keep countries with an active humanitarian situation. Use the ISO3 code with reliefweb_get_country and in the country filter of the search tools.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
     text: z
       .string()

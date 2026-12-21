@@ -7,7 +7,12 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { countryCodesInput, parseCountryCodes } from '@/mcp-server/tools/country-codes.js';
-import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
+import {
+  clampLimit,
+  limitSchema,
+  resolveLimit,
+  SEARCH_MAX_LIMIT,
+} from '@/mcp-server/tools/limits.js';
 import { LINKED_DISASTERS, linkedDisastersLine } from '@/mcp-server/tools/linked-disasters.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
@@ -18,6 +23,7 @@ import {
   resolveDateBound,
 } from '@/services/reliefweb/date-utils.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
+import { reportFacets, termField } from '@/services/reliefweb/report-facets.js';
 import type { FilterCondition } from '@/services/reliefweb/types.js';
 import {
   isRejectedQueryError,
@@ -32,12 +38,47 @@ import {
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
 
+const FACET_MAX_LIMIT = 100;
+const bucketLimit = limitSchema(FACET_MAX_LIMIT)
+  .default(10)
+  .describe('Buckets to return (default 10, maximum 100).');
+const facetsInput = z
+  .array(
+    z
+      .discriminatedUnion('field', [
+        z
+          .strictObject({ field: termField.describe('Group by this term.'), limit: bucketLimit })
+          .describe('Term counts.'),
+        z
+          .strictObject({
+            field: z.literal('date.original').describe('Group by publication date.'),
+            interval: z
+              .enum(['year', 'month'])
+              .default('year')
+              .describe('Publication interval, default year.'),
+            limit: bucketLimit,
+          })
+          .describe('Publication date counts.'),
+      ])
+      .describe('One report breakdown.'),
+  )
+  .refine(
+    (entries) => new Set(entries.map((e) => e.field)).size === entries.length,
+    'Request each facet field only once.',
+  );
+
 export const reliefwebSearchReports = tool('reliefweb_search_reports', {
   title: 'Search ReliefWeb Reports',
   description:
     'Search humanitarian reports on ReliefWeb with filtering by country, disaster, format, theme, language, source, and date. Returns paginated summaries — use reliefweb_get_report to fetch full body text. Report body is excluded from results (10–100KB each); call get_report when document content is needed. Every report is reachable by default — reports have no archived class, so include_archived has no effect here. Note: each call counts against the 1,000 calls/day quota.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
+    facets: facetsInput
+      .optional()
+      .describe(
+        'Count reports across all matches alongside this page. Request each field once. Only date.original takes an interval.',
+      ),
     text: z
       .string()
       .optional()
@@ -135,6 +176,9 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       ),
   }),
   output: z.object({
+    facets: reportFacets
+      .optional()
+      .describe('Requested counts by field across all matches. Omitted measurements are unknown.'),
     items: z
       .array(
         z
@@ -341,9 +385,22 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       offset: input.offset,
     };
 
+    const notices: string[] = [];
+    const facets = input.facets?.map((facet) => {
+      const { limit, clampNotice } = clampLimit(
+        facet.limit,
+        FACET_MAX_LIMIT,
+        'reliefweb_search_reports',
+        ctx,
+        facet.field,
+      );
+      if (clampNotice) notices.push(`${facet.field}: ${clampNotice}`);
+      return { ...facet, limit };
+    });
     const result = await getReliefWebService()
       .searchReports(
         {
+          ...(facets?.length ? { facets } : {}),
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
           ...(input.disaster_id != null ? { disasterId: input.disaster_id } : {}),
@@ -375,7 +432,6 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       });
 
     ctx.enrich.total(result.totalCount);
-    const notices: string[] = [];
     if (emptyRawFilter) notices.push('Ignored empty filter: no raw conditions were supplied.');
 
     if (result.items.length === 0 && result.totalCount > 0) {
@@ -404,11 +460,25 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
     }
 
     if (notices.length > 0) notice(notices.join(' '));
-    return { items: result.items, appliedFilters };
+    return {
+      items: result.items,
+      appliedFilters,
+      ...(result.facets ? { facets: result.facets } : {}),
+    };
   },
 
   format: (result) => {
     const lines: string[] = [renderAppliedFilters(result.appliedFilters)];
+    for (const [field, facet] of Object.entries(result.facets ?? {})) {
+      lines.push(
+        `\n**${escapeMarkdownInline(field)}** missing=${facet.missing ?? 'unknown'}, more=${facet.more ?? 'unknown'}`,
+      );
+      if (!facet.buckets) lines.push('Buckets unavailable.');
+      else if (!facet.buckets.length) lines.push('No buckets.');
+      else
+        for (const { value, count } of facet.buckets)
+          lines.push(`- ${escapeMarkdownInline(value)}: ${count}`);
+    }
     for (const item of result.items) {
       lines.push(`\n**${escapeMarkdownInline(item.title)}**`);
       lines.push(`**ID:** ${item.id}`);

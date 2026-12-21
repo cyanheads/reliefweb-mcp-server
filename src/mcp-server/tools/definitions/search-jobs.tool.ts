@@ -32,6 +32,7 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
   description:
     'Search humanitarian job listings on ReliefWeb by country, organization, job type, career category, theme, and experience level. Returns current open positions — expired postings are excluded by default. Use include_archived=true to search the full history of postings, which is far larger than the open set. Use text search for role titles and job descriptions, and job_type for the kind of engagement (consultancy, internship) — text search finds only some of those.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
     text: z
       .string()

@@ -24,6 +24,7 @@ import {
 } from '@/services/reliefweb/upstream-errors.js';
 import {
   DISASTER_STATUSES,
+  DISASTER_TYPES,
   resolveVocabulary,
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
@@ -33,6 +34,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
   description:
     'Search active and historical disasters on ReliefWeb by type, country, status, date range, and GLIDE number. Default preset covers alert, ongoing, and past disasters. Use include_archived=true to reach alert-archive entries as well, for historical research. Returns IDs suitable for use with reliefweb_get_disaster and as disaster_id filter in reliefweb_search_reports.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
     text: z
       .string()
@@ -43,7 +45,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       .string()
       .optional()
       .describe(
-        'Disaster type name (e.g., Earthquake, Flood, Drought, Cyclone). Filters on type.name.',
+        `A complete name matches a whole tag, ignoring case, spacing and punctuation: ${DISASTER_TYPES.join(', ')}. Flood excludes disasters tagged only Flash Flood. Other text searches across type tags, so Cyclone finds both Tropical Cyclone and Extratropical Cyclone.`,
       ),
     status: z
       .string()
@@ -156,7 +158,10 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
           .string()
           .optional()
           .describe('Country codes as normalized: uppercased ISO3, comma-separated when several.'),
-        disasterType: z.string().optional().describe('Disaster type name filter applied.'),
+        disasterType: z
+          .string()
+          .optional()
+          .describe('Canonical disaster type name or the word search applied across type tags.'),
         status: z
           .string()
           .optional()
@@ -251,6 +256,9 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
     const dateFrom = resolveBound('date_from', 'from');
     const dateTo = resolveBound('date_to', 'to');
 
+    const disasterType = input.disaster_type?.trim()
+      ? (resolveVocabulary(input.disaster_type, DISASTER_TYPES).value ?? input.disaster_type)
+      : undefined;
     const status = resolveVocabulary(input.status, DISASTER_STATUSES, { multiValue: true });
     if (status.unmatched.length > 0) {
       throw ctx.fail(
@@ -262,7 +270,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
     const appliedFilters = {
       ...(input.text?.trim() ? { text: input.text } : {}),
       ...(country ? { country } : {}),
-      ...(input.disaster_type?.trim() ? { disasterType: input.disaster_type } : {}),
+      ...(disasterType ? { disasterType } : {}),
       ...(status.value ? { status: status.value } : {}),
       ...(input.glide?.trim() ? { glide: input.glide } : {}),
       ...(dateFrom ? { dateFrom } : {}),
@@ -278,7 +286,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
         {
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
-          ...(input.disaster_type?.trim() ? { disasterType: input.disaster_type } : {}),
+          ...(disasterType ? { disasterType } : {}),
           ...(status.value ? { status: status.value } : {}),
           ...(input.glide?.trim() ? { glide: input.glide } : {}),
           ...(dateFrom ? { dateFrom } : {}),
@@ -319,7 +327,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       const filters: string[] = [];
       if (input.text) filters.push(`text="${input.text}"`);
       if (country) filters.push(`country=${country}`);
-      if (input.disaster_type) filters.push(`type="${input.disaster_type}"`);
+      if (disasterType) filters.push(`type="${disasterType}"`);
       if (status.value) filters.push(`status=${status.value}`);
       if (input.glide) filters.push(`glide=${input.glide}`);
       if (dateFrom) filters.push(`date_from=${dateFrom}`);

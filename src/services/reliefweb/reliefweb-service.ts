@@ -11,6 +11,7 @@ import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { withRetry } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '@/config/server-config.js';
+import { type FacetQuery, normalizeFacets } from './report-facets.js';
 import type {
   ContentType,
   CountryArchive,
@@ -45,6 +46,7 @@ import type {
 } from './types.js';
 import { TRAINING_DEFAULT_SORT } from './types.js';
 import { upstreamHttpError } from './upstream-errors.js';
+import { DISASTER_TYPES } from './vocabularies.js';
 
 const BASE_URL = 'https://api.reliefweb.int/v2';
 
@@ -295,6 +297,7 @@ export class ReliefWebService {
 
   async searchReports(
     params: {
+      facets?: (FacetQuery & { limit: number })[];
       text?: string;
       /** ISO3 codes, uppercase; several match content tagged with every one. */
       country?: string[];
@@ -312,7 +315,11 @@ export class ReliefWebService {
       offset?: number;
     },
     ctx: Context,
-  ): Promise<{ items: ReportSummary[]; totalCount: number }> {
+  ): Promise<{
+    items: ReportSummary[];
+    totalCount: number;
+    facets?: ReturnType<typeof normalizeFacets>;
+  }> {
     ctx.log.debug('searchReports', { params });
 
     const conditions: FilterCondition[] = [];
@@ -336,6 +343,13 @@ export class ReliefWebService {
     const filter = this.mergeFilters(conditions, params.rawFilter);
     const query: ReliefWebQuery = {
       fields: { include: REPORT_LIST_FIELDS },
+      ...(params.facets
+        ? {
+            facets: params.facets.map((f) =>
+              f.field === 'date.original' ? { field: f.field, interval: f.interval } : f,
+            ),
+          }
+        : {}),
       ...(filter ? { filter } : {}),
       sort: [params.sort ?? 'date.original:desc'],
       /**
@@ -353,6 +367,7 @@ export class ReliefWebService {
     const result = await this.post<RawReportFields>('reports', query, ctx);
     return {
       items: (result.data ?? []).map((r) => normalizeReportSummary(r.fields, r.id)),
+      ...(params.facets ? { facets: normalizeFacets(result.embedded?.facets, params.facets) } : {}),
       totalCount: result.totalCount,
     };
   }
@@ -387,7 +402,11 @@ export class ReliefWebService {
 
     const conditions: FilterCondition[] = [];
     if (params.country) conditions.push(this.countryFilter(params.country));
-    if (params.disasterType) conditions.push({ field: 'type.name', value: params.disasterType });
+    if (params.disasterType) {
+      // Noncanonical searches such as Cyclone can legitimately span multiple types.
+      const field = DISASTER_TYPES.includes(params.disasterType) ? 'type.name.exact' : 'type.name';
+      conditions.push({ field, value: params.disasterType });
+    }
     if (params.status) {
       const values = params.status
         .split(',')

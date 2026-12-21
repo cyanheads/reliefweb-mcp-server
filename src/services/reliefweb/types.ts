@@ -4,6 +4,8 @@
  * @module services/reliefweb/types
  */
 
+import type { FacetQuery } from './report-facets.js';
+
 // ─── Raw API response envelopes ───────────────────────────────────────────────
 
 export interface RawApiResponse<T> {
@@ -11,6 +13,8 @@ export interface RawApiResponse<T> {
   count: number;
   /** Result records. */
   data?: RawRecord<T>[];
+  /** Parsed separately for report searches requesting counts. */
+  embedded?: { facets?: unknown };
   /** Link to the next page of results, if any. */
   next?: string;
   /** Self-link for the request. */
@@ -373,6 +377,7 @@ export const TRAINING_DEFAULT_SORT = ['date.start:asc', 'date.created:desc'] as 
 
 /** POST body for the ReliefWeb search endpoint. */
 export interface ReliefWebQuery {
+  facets?: FacetQuery[];
   fields?: { include?: string[] };
   filter?: FilterCondition;
   limit?: number;

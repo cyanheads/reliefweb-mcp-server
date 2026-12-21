@@ -130,6 +130,7 @@ export const reliefwebGetDisaster = tool('reliefweb_get_disaster', {
   description:
     "Fetch a disaster record by ReliefWeb numeric ID including description, affected countries, GLIDE number, profile overview, key content links, and active appeals or response plans. Use after reliefweb_search_disasters to retrieve full details. Each curated list also has an archive, which the record leaves out. Two alternative selectors, at most one per call: sections names parts of the record to return, archive pages one list's archived entries in place of the record. A profile overview identical to the description is returned once, as description, with profileOverviewSameAsDescription: true in place of profileOverview; naming profileOverview in sections still returns it as stored. Either text can run to tens of KB for major disasters. A record over the response budget comes back as a section outline naming every section and its byte size. Nothing is truncated on any path.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { disaster_id: 'id' },
   input: z.object({
     id: z
       .number()

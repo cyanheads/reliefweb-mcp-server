@@ -37,6 +37,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
   description:
     'Search humanitarian training and learning opportunities on ReliefWeb by country, format, date, source, career category, cost, listing language, and delivery language. Covers on-site and online capacity-building events. Training date fields use date.start / date.end — different from report date fields. With neither date bound supplied, the search covers training starting from now plus listings with no start date (most online courses have none): dated listings come first, soonest-starting first, then undated ones, newest-posted first (date.start:asc, date.created:desc). Supply date_start_from or date_start_to to search an explicit start-date window instead, including a historical one; a window leaves undated listings out. Use include_archived=true to search concluded listings as well, which are far more numerous than the current ones.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  inputAliases: { query: 'text' },
   input: z.object({
     text: z
       .string()

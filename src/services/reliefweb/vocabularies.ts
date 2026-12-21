@@ -33,6 +33,31 @@ export const REPORT_FORMATS = [
  */
 export const DISASTER_STATUSES = ['alert', 'ongoing', 'past', 'alert-archive'] as const;
 
+/** Whole tags from the analysis preset's type.name facet. Other inputs remain word searches. */
+export const DISASTER_TYPES: readonly string[] = [
+  'Cold Wave',
+  'Drought',
+  'Earthquake',
+  'Epidemic',
+  'Extratropical Cyclone',
+  'Fire',
+  'Flash Flood',
+  'Flood',
+  'Heat Wave',
+  'Insect Infestation',
+  'Land Slide',
+  'Mud Slide',
+  'Other',
+  'Severe Local Storm',
+  'Snow Avalanche',
+  'Storm Surge',
+  'Technological Disaster',
+  'Tropical Cyclone',
+  'Tsunami',
+  'Volcano',
+  'Wild Fire',
+];
+
 /** Complete training cost vocabulary; listings without cost metadata remain unclassified. */
 export const TRAINING_COSTS = ['free', 'fee-based'] as const;
 
