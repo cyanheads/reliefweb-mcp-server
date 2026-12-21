@@ -6,7 +6,7 @@
 
 | Name | Description | Key Inputs | Annotations |
 |:-----|:------------|:-----------|:------------|
-| `reliefweb_search_reports` | Search humanitarian reports with rich filtering by country, disaster, format, theme, date, source, and language. | `text`, `country`, `disaster_id`, `format`, `theme`, `language`, `source`, `date_from`, `date_to`, `sort`, `include_archived`, `filter`, `limit`, `offset` | `readOnlyHint: true` |
+| `reliefweb_search_reports` | Search humanitarian reports with rich filtering by country, disaster, format, theme, date, source, and language. | `text`, `country`, `disaster_id`, `format`, `theme`, `language`, `source`, `date_from`, `date_to`, `sort`, `include_archived`, `filter`, `facets`, `limit`, `offset` | `readOnlyHint: true` |
 | `reliefweb_get_report` | Fetch a single report by ID with full body text, file attachments, linked disasters, and metadata. Outlines its sections when over the response budget. | `id`, `sections` | `readOnlyHint: true` |
 | `reliefweb_search_disasters` | Search active and historical disasters by type, country, status, and GLIDE number. | `text`, `country`, `disaster_type`, `status`, `glide`, `date_from`, `date_to`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
 | `reliefweb_get_disaster` | Fetch a disaster record by ID including description, affected countries, and linked key content. Returns a profile overview identical to the description once, as the description. Outlines its sections when over the response budget; pages a curated list's archived entries on request. | `id`, `sections`, `archive` | `readOnlyHint: true` |
@@ -71,7 +71,7 @@ Scope: read-only. No publishing API — the Publishing API requires an org-level
 | Env Var | Required | Description |
 |:--------|:---------|:------------|
 | `RELIEFWEB_APP_NAME` | Yes | Pre-approved appname for the ReliefWeb API. Register at https://apidoc.reliefweb.int/parameters#appname |
-| `RELIEFWEB_CLAMP_LIMITS` | No | Defaults to `true`: over-cap page limits use the maximum with a requested/applied notice. `false` restores schema maxima. Parsed before tool schema construction. |
+| `RELIEFWEB_CLAMP_LIMITS` | No | Defaults to `true`. Page, archive and facet limits above the maximum clamp with a notice. `false` enforces strict maxima at schema construction. |
 
 ---
 
@@ -133,7 +133,7 @@ A comma list whose words together pick out one name is that name (`Food, Nutriti
 | `theme.name` | reports, jobs | Sector/cross-cutting theme; whole-tag match, see above |
 | `disaster.id` | reports | Link reports to a disaster (integer ID) |
 | `glide` | disasters | GLIDE number (global disaster ID) |
-| `type.name` | disasters, jobs, sources | Disaster type (`type.name`), job type (`type.name`, five values, see above), org type (`type.name`); for disasters also `primary_type.name` for primary disaster type |
+| `type.name` | disasters, jobs, sources | Complete disaster names use `type.name.exact`. Other searches use `type.name` for disaster words, job type or organization type. `primary_type.name` identifies the primary disaster type. |
 | `status` (disasters) | disasters | `alert`, `ongoing`, `past`, `alert-archive`. Filter directly: `{"field": "status", "value": ["alert", "ongoing"]}`. Presets already set defaults — use explicit filter only when overriding. |
 | `status` (countries) | countries | `ongoing` (active crisis) or `normal` (non-crisis). `crisis_only=true` filters to `ongoing`. |
 | `status` (sources) | sources | `active` or `inactive`. |
@@ -187,12 +187,15 @@ One POST each (`POST /v2/{jobs|training}` with `{"filter": {"field": "id", "valu
 
 Key `.describe()` text for implementation. Every parameter needs this — list only the non-obvious ones.
 
+The advertised keys remain canonical. Framework `inputAliases` maps `query` to `text` on searches and lists and each qualified numeric ID to `id` on its detail tool. Sending both keys is an error. Country profiles use `iso3`.
+
 | Tool | Parameter | Description text |
 |:-----|:----------|:-----------------|
 | all search tools | `text` | Full-text search query. Matches against title, body, and key metadata fields. Use plain natural language or keywords. |
 | reports, disasters, jobs, training search | `country` | One or more ISO 3166-1 alpha-3 country codes in any case, separated by commas or spaces (e.g., `SYR`, or `SYR,AFG`). Filters to content tagged with every listed country; the filter echo shows the normalized list (`SYR,AFG`). A name, a two-letter code, or any token that is not three letters is rejected at the schema with a message pointing to `reliefweb_list_countries` `text`. A stray comma before the first code or after the last is ignored; commas with no code (`,`, ` , `) are rejected. Blank or whitespace-only is omitted. |
 | search/list tools | `limit` | Positive integer page size, maximum 1000 applied. Above-cap values clamp with a requested/applied notice by default; `RELIEFWEB_CLAMP_LIMITS=false` rejects them. Default 10 except countries (100). Each call counts against the 1,000-calls/day quota. |
 | all search tools | `offset` | Zero-based offset for pagination. Use with `limit` and `totalCount` from the response to page through large result sets. |
+| `reliefweb_search_reports` | `facets` | One breakdown per field across the filtered result set. Each defaults to 10 buckets, maximum 100. Only `date.original` accepts `interval` (`year` or `month`). |
 | `reliefweb_search_reports` | `format` | Content format filter. One of: `News and Press Release`, `Situation Report`, `Map`, `Infographic`, `Analysis`, `Other`, `Assessment`, `Manual and Guideline`, `Appeal`, `UN Document`, `Evaluation and Lessons Learned`. Case, spacing, and punctuation ignored; any other value rejected with the valid list. |
 | reports and jobs search | `theme` | Sector or cross-cutting theme. Resolves to the canonical theme names (see Theme, Career-Category, and Job-Type Values): a name, an abbreviation (`WASH`, `CCCM`, `NFI`), or a word found in only one name (`Protection`). Comma-separated themes must all be present. Anything else fails as `unknown_theme` with the valid list. Matches whole theme tags. |
 | `reliefweb_search_reports` | `date_from` | Earliest publication date. Filters on `date.original` (source publication date). Accepts a bare calendar date (`2024-01-15`, resolved to start of day UTC) or a full ISO 8601 datetime in any offset, resolved to UTC. |
@@ -203,7 +206,7 @@ Key `.describe()` text for implementation. Every parameter needs this — list o
 | `reliefweb_search_reports` | `sort` | Sort order. Use `date.original:desc` for newest first (default), `date.original:asc` for oldest first, `score:desc` for relevance. |
 | `reliefweb_search_reports` | `include_archived` | No effect. Reports have no archived class, so every report is in scope whatever this is set to. Kept so existing calls keep working. |
 | `reliefweb_search_reports` | `filter` | Raw ReliefWeb filter object for compound conditions not covered by named params. See API docs for syntax. Example: `{"operator": "AND", "conditions": [{"field": "format.name", "value": "Map"}, {"field": "language.code", "value": "fr"}]}`. |
-| `reliefweb_search_disasters` | `disaster_type` | Disaster type name (e.g., `Earthquake`, `Flood`, `Drought`, `Cyclone`). Filters on `type.name`. |
+| `reliefweb_search_disasters` | `disaster_type` | Canonical names match whole tags after normalization. Keep other queries as word searches so `Cyclone` spans both types and compound searches can match across tags. |
 | `reliefweb_search_disasters` | `status` | Disaster status filter. One of: `alert` (newly declared), `ongoing`, `past` (resolved), `alert-archive`. Comma-separate for multiple; case, spacing, and punctuation ignored; any other value rejected with the valid list. Default preset covers `alert`, `ongoing`, `past` — `alert-archive` additionally needs `include_archived: true`. |
 | `reliefweb_search_disasters` | `glide` | GLIDE number (global disaster identifier, e.g., `EQ-2023-000053-TUR`). Use for cross-system disaster correlation. |
 | `reliefweb_get_country` | `iso3` | ISO 3166-1 alpha-3 country code: exactly three letters in any case (e.g., `SYR`, `AFG`, `UKR`), returned uppercase. Used to look up the country's ReliefWeb profile; find a code by country name with `reliefweb_list_countries` `text`. |
@@ -248,9 +251,9 @@ ReliefWeb country records have numeric IDs, but iso3 codes (`AFG`, `SYR`, `UKR`)
 
 Listing all countries (with `crisis_only` filter) and fetching a single profile are distinct agent actions with different output shapes. Consolidating them under a `mode` enum would make the parameter surface more complicated without simplifying usage.
 
-### 6. Facets omitted from initial design
+### 6. Report facets share the search request
 
-The API's `facets` parameter supports powerful aggregate analysis (e.g., "top countries by report count"). It's useful for data analysis workflows but adds significant query complexity. Deferring to a future `reliefweb_facets` tool if research/analysis use cases emerge.
+Counts by publisher and publication date need the same query and filters as the report page. Send the requested [facets](https://apidoc.reliefweb.int/read/facets/) with that page so one call covers both. ReliefWeb applies term limits upstream but rejects a limit on date intervals. Keep the first requested intervals locally and set `more` when the slice omits any. Preserve measured zeroes and omit unavailable measurements.
 
 ### 7. `analysis` preset for historical research
 
@@ -386,7 +389,7 @@ https://api.reliefweb.int/v2/{content_type}?appname={RELIEFWEB_APP_NAME}
 
 Offset-based. `limit` (1–1000, default 10) + `offset` (default 0). Response includes `totalCount` for total matches.
 
-Over-cap positive integer limits clamp by default: 1000 for search/list calls and 100 for profile archives. The applied value drives the upstream request, filter echo, local slice, and continuation arithmetic. Notices preserve empty-filter and empty-page guidance alongside the requested/applied disclosure. `RELIEFWEB_CLAMP_LIMITS=false` keeps the previous schema maxima; zero, negative, and fractional limits are invalid in both modes. Each clamp records one log and counter increment.
+Over-cap positive integer limits clamp by default at 1000 for search/list calls and 100 for profile archives and each report facet. The applied value drives the upstream request, filter echo, local slice, and continuation arithmetic. Notices preserve empty-filter and empty-page guidance alongside the requested/applied disclosure. `RELIEFWEB_CLAMP_LIMITS=false` keeps the previous schema maxima. Zero, negative, and fractional limits are invalid in both modes. Each clamp records one log and counter increment.
 
 ### Profiles
 
@@ -435,7 +438,7 @@ A miss is `totalCount: 0` rather than a 404.
 | 2026-05-23 | Named filter params with raw filter escape hatch | The API's native JSON filter syntax is expressive but verbose for LLM use. Named params cover 80% of queries; the raw `filter` param on search tools covers advanced compound conditions without exposing all the nested JSON boilerplate by default. |
 | 2026-05-23 | No `reliefweb_get_job` or `reliefweb_get_training` tools | Jobs and training lack content depth that justifies standalone lookup — all meaningful data comes through search. Keeps the surface tight. |
 | 2026-05-23 | Country profiles accessed by iso3 | iso3 codes (`AFG`, `UKR`) are universally understood and stable. RW numeric IDs are internal and not meaningful to users or agents. |
-| 2026-05-23 | Facets deferred | Powerful for analysis but adds query complexity not yet justified by a clear agent workflow. Can be added as `reliefweb_facets` if research use cases emerge. |
+| 2026-12-21 | Return facets on report search | Reuse the full filter set for breakdowns without paging through every report or duplicating search parameters on another tool. |
 | 2026-05-23 | Crisis briefing as Prompt, not instruction tool | Briefing structure is a reusable template for guiding LLM tool-use, not a state-inspecting advisor. Prompts are the right primitive; no live server state needed. |
 | 2026-05-23 | Body field excluded from search results | Report bodies can be 10–100KB each. Fetching body in list queries would exhaust context budget rapidly. Agents call `get_report` for document content when needed. |
 | 2026-07-13 | Country/disaster profile sub-arrays surface the active set only, not active+archive | The `profile.key_content` / `appeals_response_plans` / `useful_links` `archive` halves run to thousands of entries for long-running crises (SYR merged to 381KB, exceeding the client token limit). `keyContent` should reflect what ReliefWeb currently curates, not its full history — active-only is a ~78x reduction for SYR. Capping-to-N or pagination add complexity the numbers don't justify. |

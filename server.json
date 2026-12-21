@@ -29,7 +29,7 @@
         },
         {
           "name": "RELIEFWEB_CLAMP_LIMITS",
-          "description": "Clamp over-cap page limits with a notice; false restores strict schema maxima.",
+          "description": "Clamp page, archive and facet limits above the maximum with a notice. Set false to enforce strict maxima.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
@@ -67,7 +67,7 @@
         },
         {
           "name": "RELIEFWEB_CLAMP_LIMITS",
-          "description": "Clamp over-cap page limits with a notice; false restores strict schema maxima.",
+          "description": "Clamp page, archive and facet limits above the maximum with a notice. Set false to enforce strict maxima.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"

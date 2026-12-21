@@ -4,7 +4,7 @@ description: Use reliefweb_* tools for country or disaster research and humanita
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
@@ -32,6 +32,8 @@ For a country brief, resolve ISO3, read `reliefweb_get_country`, and search coun
 ## Workflows
 
 ### Humanitarian evidence and historical research
+
+For a breakdown by publisher, country or period, request facets with a small report page. Counts cover all matches. One report can carry multiple tags, so adding the buckets can overcount reports. Check `missing` for gaps in tagging and `more` before calling a breakdown complete. Paging the reports repeats the breakdown. For a long timeline, use shorter, non-overlapping publication windows aligned to the requested months or years.
 
 Start with the country or disaster profile's curated material, then search for the evidence the question needs. Keep country-wide findings separate from reports linked to one disaster. For a historical period, check record coverage and curated-link archives separately before reporting an absence. Report the searched period and filters with any negative finding; editorial coverage is not a complete event register.
 

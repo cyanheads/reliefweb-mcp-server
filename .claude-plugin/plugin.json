@@ -15,8 +15,8 @@
   "userConfig": {
     "reliefweb_clamp_limits": {
       "type": "boolean",
-      "title": "Clamp page limits",
-      "description": "Apply the supported maximum to over-cap page limits and report the applied value.",
+      "title": "Clamp page, archive and facet limits",
+      "description": "Reduce oversized page, archive and facet limits to the supported maximum and report the applied value.",
       "default": true,
       "required": false
     },
