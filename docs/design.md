@@ -305,7 +305,7 @@ A separate `reliefweb_get_profile_archive` tool would have sidestepped the two-s
 
 ### 12. A `sections` name the record does not carry is rejected with the names it does
 
-The framework's `selectSections` throws `InvalidParams` (`-32602`) on a requested name that is not a top-level key of the record, naming the unmatched and available keys in the message and carrying both in `data` (`unmatched`, `available`). All five tools let it reach the caller. The selection call re-fetches the same record by ID, so its keys are the ones the outline listed, and a name outside them is either a typo or a section this sparse record lacks — a disaster with no active `keyContent` never lists it. Either way the caller's next move is the same: pick from the available list. A silent projection answered both with identity metadata alone, which reads like an empty section rather than a wrong name. The error is the framework's own, not a declared `errors[]` reason, so it carries no `data.reason`.
+All five detail tools fetch the record again before applying `selectSections`. A disaster's stored `profileOverview` remains selectable even when deduplication left it out of the default outline. For a field absent from the fetched record, the framework throws `InvalidParams` (`-32602`) with the unmatched and available names in the message and in `data.unmatched` and `data.available`. This lets the caller correct a typo or choose another field instead of mistaking an identity-only response for an empty section. The framework error carries no `data.reason`.
 
 ---
 
