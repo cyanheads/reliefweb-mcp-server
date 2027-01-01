@@ -26,8 +26,8 @@ export const reliefwebCrisisBriefing = prompt('reliefweb_crisis_briefing', {
     const target = args.country_or_disaster;
 
     const situationSection = `## Situation Overview
-- For a country, use reliefweb_get_country with iso3=<ISO3> for the overview and key content links. Search reliefweb_search_reports with country=<ISO3>, format="Situation Report", and limit=5; search reliefweb_search_disasters with country=<ISO3> and status="alert,ongoing" for active disasters.
-- For a disaster name or GLIDE number, search reliefweb_search_disasters with text="${target}" to obtain its numeric ID, then use reliefweb_get_disaster with that ID. Search reliefweb_search_reports with disaster_id=<resolved ID>, format="Situation Report", and limit=5.
+- For a country, use reliefweb_get_country with iso3=<ISO3> for status and curated links. For written summaries, search reliefweb_search_reports with country=<ISO3>, format="Situation Report", and limit=5. Search reliefweb_search_disasters with country=<ISO3> and status="alert,ongoing" for active disasters.
+- For a disaster, call reliefweb_search_disasters with glide=<GLIDE> for a GLIDE number or text="${target}" for a name. Use its numeric ID in reliefweb_get_disaster. Search reliefweb_search_reports with disaster_id=<resolved ID>, format="Situation Report", and limit=5.
 - Summarize the current humanitarian situation in 3–5 sentences, citing report titles and dates.
 - List active disasters with status, GLIDE number, and primary type.
 - List key appeals and response plans from the country/disaster profile.`;

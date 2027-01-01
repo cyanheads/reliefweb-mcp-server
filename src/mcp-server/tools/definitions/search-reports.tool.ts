@@ -7,30 +7,24 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { countryCodesInput, parseCountryCodes } from '@/mcp-server/tools/country-codes.js';
-import {
-  clampLimit,
-  limitSchema,
-  resolveLimit,
-  SEARCH_MAX_LIMIT,
-} from '@/mcp-server/tools/limits.js';
+import { dateBound, resolveBound } from '@/mcp-server/tools/date-bound.js';
+import { facetSchemas, renderFacets, resolveFacets } from '@/mcp-server/tools/facets.js';
+import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
 import { LINKED_DISASTERS, linkedDisastersLine } from '@/mcp-server/tools/linked-disasters.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
-import {
-  DATE_BOUND_FORMAT_MESSAGE,
-  DATE_BOUND_PATTERN,
-  InvalidDateBoundError,
-  resolveDateBound,
-} from '@/services/reliefweb/date-utils.js';
+import { normalizePhrases } from '@/mcp-server/tools/search-input.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
-import { reportFacets, termField } from '@/services/reliefweb/report-facets.js';
 import type { FilterCondition } from '@/services/reliefweb/types.js';
 import {
   isRejectedQueryError,
   rejectedQueryMessage,
+  upstreamErrorData,
   upstreamErrorMessage,
 } from '@/services/reliefweb/upstream-errors.js';
 import {
+  LANGUAGE_MATCHING,
+  LANGUAGES,
   REPORT_FORMATS,
   resolveVocabulary,
   THEME_MATCHING,
@@ -38,34 +32,7 @@ import {
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
 
-const FACET_MAX_LIMIT = 100;
-const bucketLimit = limitSchema(FACET_MAX_LIMIT)
-  .default(10)
-  .describe('Buckets to return (default 10, maximum 100).');
-const facetsInput = z
-  .array(
-    z
-      .discriminatedUnion('field', [
-        z
-          .strictObject({ field: termField.describe('Group by this term.'), limit: bucketLimit })
-          .describe('Term counts.'),
-        z
-          .strictObject({
-            field: z.literal('date.original').describe('Group by publication date.'),
-            interval: z
-              .enum(['year', 'month'])
-              .default('year')
-              .describe('Publication interval, default year.'),
-            limit: bucketLimit,
-          })
-          .describe('Publication date counts.'),
-      ])
-      .describe('One report breakdown.'),
-  )
-  .refine(
-    (entries) => new Set(entries.map((e) => e.field)).size === entries.length,
-    'Request each facet field only once.',
-  );
+const facetsSchema = facetSchemas('reports');
 
 export const reliefwebSearchReports = tool('reliefweb_search_reports', {
   title: 'Search ReliefWeb Reports',
@@ -74,16 +41,12 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { query: 'text' },
   input: z.object({
-    facets: facetsInput
-      .optional()
-      .describe(
-        'Count reports across all matches alongside this page. Request each field once. Only date.original takes an interval.',
-      ),
+    facets: facetsSchema.input,
     text: z
       .string()
       .optional()
       .describe(
-        'Full-text search query. Matches against title, body, and key metadata fields. Use plain natural language or keywords.',
+        'Search title, body and key metadata. Terms use AND by default. Use double quotes for phrases, OR for alternatives and -word to exclude a word.',
       ),
     country: countryCodesInput('content'),
     disaster_id: z
@@ -109,40 +72,20 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       .string()
       .optional()
       .describe(
-        'ISO 639-1 language code (e.g., en, fr, es, ar). Case-insensitive; sent lower-cased, the form ReliefWeb stores. Filters on language.code.',
+        'Report language. Use one code or name, ignoring case. Choose en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other). Filters on language.code.',
       ),
     source: z
       .string()
       .optional()
-      .describe('Organization short name (e.g., UNHCR, OCHA, WFP). Filters on source.shortname.'),
-    date_from: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-01-15) or full ISO 8601 datetime (2024-01-15T00:00:00+00:00).',
-          ),
-      ])
-      .optional()
       .describe(
-        'Earliest publication date. Filters on date.original (source publication date). A bare calendar date such as 2024-01-15 is accepted and resolves to start of that day in UTC; a datetime carrying any offset is resolved to UTC.',
+        'Organization short or full name. Matches all IDs with that name, including archived sources. Separate organizations with commas to require all of them. If a name cannot be resolved, a notice explains the broader short-name word search.',
       ),
-    date_to: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-01-31) or full ISO 8601 datetime (2024-01-31T23:59:59+00:00).',
-          ),
-      ])
-      .optional()
-      .describe(
-        'Latest publication date. Pair with date_from for a date range. A bare calendar date resolves to end of that day in UTC, so the range covers it in full; a datetime carrying any offset is resolved to UTC.',
-      ),
+    date_from: dateBound.describe(
+      'Earliest publication date. Filters on date.original (source publication date). A bare calendar date such as 2024-01-15 is accepted and resolves to start of that day in UTC; a datetime carrying any offset is resolved to UTC.',
+    ),
+    date_to: dateBound.describe(
+      'Latest publication date. Pair with date_from for a date range. A bare calendar date resolves to end of that day in UTC, so the range covers it in full; a datetime carrying any offset is resolved to UTC.',
+    ),
     sort: z
       .string()
       .optional()
@@ -159,7 +102,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       .record(z.string(), z.unknown())
       .optional()
       .describe(
-        'Raw ReliefWeb filter object for compound conditions not covered by named params. Example: {"operator": "AND", "conditions": [{"field": "format.name", "value": "Map"}, {"field": "language.code", "value": "fr"}]}.',
+        'Combine a raw filter with named inputs using AND. Use {"field":"disaster_type.name.exact","value":"Epidemic"} for a whole hazard tag. Plain text fields such as theme.name match words, while .exact matches the entire bucket value. Use source.type.name for organization type, source.shortname.exact with case preserved (IFRC), and lowercase country.iso3.exact or primary_country.iso3.exact (sdn) for any or main country despite uppercase buckets. For reports added since a date use {"field":"date.created","value":{"from":"2026-01-01T00:00:00+00:00"}}. Omit value to test presence (headline or file). Set negate to true to invert a condition. Use operator AND or OR with nested conditions, for example {"operator":"OR","conditions":[{"field":"headline"},{"field":"file"}]}.',
       ),
     limit: limitSchema(SEARCH_MAX_LIMIT)
       .default(10)
@@ -176,9 +119,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       ),
   }),
   output: z.object({
-    facets: reportFacets
-      .optional()
-      .describe('Requested counts by field across all matches. Omitted measurements are unknown.'),
+    facets: facetsSchema.output,
     items: z
       .array(
         z
@@ -211,8 +152,15 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
               .describe('Publishing organizations (short names).'),
             formats: z.array(z.string()).optional().describe('Content format names.'),
             themes: z.array(z.string()).optional().describe('Humanitarian theme/sector names.'),
-            languages: z.array(z.string()).optional().describe('Language codes (ISO 639-1).'),
+            languages: z
+              .array(z.string())
+              .optional()
+              .describe('Language codes, including ot for Other.'),
             urlAlias: z.string().optional().describe('Canonical ReliefWeb URL for this report.'),
+            originUrl: z
+              .string()
+              .optional()
+              .describe('Original publication link or reference supplied by ReliefWeb.'),
             fileUrls: z
               .array(z.string())
               .optional()
@@ -244,7 +192,12 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
             'Theme names applied, in canonical ReliefWeb spelling and comma-separated when several (reports must carry every one).',
           ),
         language: z.string().optional().describe('Language code filter applied, lower-cased.'),
-        source: z.string().optional().describe('Source short name filter applied.'),
+        source: z
+          .string()
+          .optional()
+          .describe(
+            'Source short names when they select the same organizations, otherwise the original input.',
+          ),
         dateFrom: z.string().optional().describe('Earliest publication date filter applied.'),
         dateTo: z.string().optional().describe('Latest publication date filter applied.'),
         rawFilter: z
@@ -276,6 +229,13 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
   },
   errors: [
     {
+      reason: 'unknown_language',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'language is not a recognized ReliefWeb language code or name.',
+      recovery:
+        'Set language to en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other).',
+    },
+    {
       reason: 'invalid_date',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'A date bound contains impossible calendar or time components.',
@@ -306,7 +266,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
     {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'The ReliefWeb API was unreachable, timed out, or returned a server error.',
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
       recovery:
         'Wait a moment and retry. If the message names a configuration or quota problem — an unapproved appname, or the 1,000 calls/day limit — that must be resolved before any retry can succeed.',
     },
@@ -319,7 +279,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       'reliefweb_search_reports',
       ctx,
     );
-    const input = { ...requestedInput, limit };
+    const input = { ...requestedInput, text: normalizePhrases(requestedInput.text), limit };
     ctx.log.info('reliefweb_search_reports', {
       text: input.text,
       country: input.country,
@@ -328,21 +288,9 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
 
     const countryCodes = parseCountryCodes(input.country);
     const country = countryCodes?.join(',');
-    const resolveBound = (field: 'date_from' | 'date_to', bound: 'from' | 'to') => {
-      try {
-        return resolveDateBound(input[field], bound);
-      } catch (error) {
-        if (error instanceof InvalidDateBoundError) {
-          throw ctx.fail(
-            'invalid_date',
-            `Invalid ${field} value "${error.value}". ${DATE_BOUND_FORMAT_MESSAGE}`,
-          );
-        }
-        throw error;
-      }
-    };
-    const dateFrom = resolveBound('date_from', 'from');
-    const dateTo = resolveBound('date_to', 'to');
+    const invalidDate = (message: string) => ctx.fail('invalid_date', message);
+    const dateFrom = resolveBound(input.date_from, 'date_from', invalidDate);
+    const dateTo = resolveBound(input.date_to, 'date_to', invalidDate);
     const emptyRawFilter = input.filter != null && Object.keys(input.filter).length === 0;
     const rawFilter = emptyRawFilter ? undefined : input.filter;
 
@@ -360,8 +308,13 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
         unknownValueMessage('theme', theme.unmatched, THEMES, THEME_MATCHING),
       );
     }
-    // ReliefWeb stores language codes lower-cased, and the field matches case-sensitively.
-    const language = input.language?.trim().toLowerCase() || undefined;
+    const { value: language, unmatched } = resolveVocabulary(
+      input.language,
+      LANGUAGES,
+      LANGUAGE_MATCHING,
+    );
+    if (unmatched.length)
+      throw ctx.fail('unknown_language', `Unknown language "${input.language}".`);
 
     const appliedFilters = {
       ...(input.text?.trim() ? { text: input.text } : {}),
@@ -386,21 +339,10 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
     };
 
     const notices: string[] = [];
-    const facets = input.facets?.map((facet) => {
-      const { limit, clampNotice } = clampLimit(
-        facet.limit,
-        FACET_MAX_LIMIT,
-        'reliefweb_search_reports',
-        ctx,
-        facet.field,
-      );
-      if (clampNotice) notices.push(`${facet.field}: ${clampNotice}`);
-      return { ...facet, limit };
-    });
     const result = await getReliefWebService()
       .searchReports(
         {
-          ...(facets?.length ? { facets } : {}),
+          ...resolveFacets(input.facets, 'reliefweb_search_reports', ctx, notices),
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
           ...(input.disaster_id != null ? { disasterId: input.disaster_id } : {}),
@@ -418,6 +360,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
         ctx,
       )
       .catch((err: unknown) => {
+        ctx.signal.throwIfAborted();
         if (isRejectedQueryError(err)) {
           throw ctx.fail('invalid_query', rejectedQueryMessage('reports', err), undefined, {
             cause: err,
@@ -426,12 +369,14 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
         throw ctx.fail(
           'upstream_error',
           upstreamErrorMessage('ReliefWeb API error while searching reports.', err),
-          undefined,
+          upstreamErrorData(err),
           { cause: err },
         );
       });
 
     ctx.enrich.total(result.totalCount);
+    if (result.sourceEcho) appliedFilters.source = result.sourceEcho;
+    if (result.sourceNotice) notices.push(result.sourceNotice);
     if (emptyRawFilter) notices.push('Ignored empty filter: no raw conditions were supplied.');
 
     if (result.items.length === 0 && result.totalCount > 0) {
@@ -451,7 +396,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
       if (format.value) filters.push(`format="${format.value}"`);
       if (theme.value) filters.push(`theme="${theme.value}"`);
       if (language) filters.push(`language=${language}`);
-      if (input.source) filters.push(`source="${input.source}"`);
+      if (appliedFilters.source) filters.push(`source="${appliedFilters.source}"`);
       if (dateFrom) filters.push(`date_from=${dateFrom}`);
       if (dateTo) filters.push(`date_to=${dateTo}`);
       notices.push(
@@ -468,17 +413,10 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
   },
 
   format: (result) => {
-    const lines: string[] = [renderAppliedFilters(result.appliedFilters)];
-    for (const [field, facet] of Object.entries(result.facets ?? {})) {
-      lines.push(
-        `\n**${escapeMarkdownInline(field)}** missing=${facet.missing ?? 'unknown'}, more=${facet.more ?? 'unknown'}`,
-      );
-      if (!facet.buckets) lines.push('Buckets unavailable.');
-      else if (!facet.buckets.length) lines.push('No buckets.');
-      else
-        for (const { value, count } of facet.buckets)
-          lines.push(`- ${escapeMarkdownInline(value)}: ${count}`);
-    }
+    const lines: string[] = [
+      renderAppliedFilters(result.appliedFilters),
+      ...renderFacets(result.facets),
+    ];
     for (const item of result.items) {
       lines.push(`\n**${escapeMarkdownInline(item.title)}**`);
       lines.push(`**ID:** ${item.id}`);
@@ -504,6 +442,7 @@ export const reliefwebSearchReports = tool('reliefweb_search_reports', {
         lines.push(`**Languages:** ${escapeMarkdownInline(item.languages.join(', '))}`);
       if (item.headlineSummary) lines.push(`\n${escapeMarkdownInline(item.headlineSummary)}`);
       if (item.urlAlias) lines.push(`**URL:** ${markdownLink(item.urlAlias, item.urlAlias)}`);
+      if (item.originUrl) lines.push(markdownLink('Original publication', item.originUrl));
       if (item.fileUrls?.length)
         lines.push(`**Files:** ${item.fileUrls.map((url) => markdownLink(url, url)).join(', ')}`);
     }

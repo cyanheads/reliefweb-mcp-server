@@ -123,6 +123,7 @@ describe('reliefwebListSources', () => {
 
   it('formats output including id and url for each item', () => {
     const output = {
+      appliedFilters: { preset: 'minimal', limit: 10, offset: 0 },
       items: [
         {
           id: 1111,
@@ -155,6 +156,7 @@ describe('reliefwebListSources', () => {
 
   it('formats sparse source without url gracefully', () => {
     const output = {
+      appliedFilters: { preset: 'minimal', limit: 10, offset: 0 },
       items: [{ id: 999, name: 'No URL Source' }],
     };
     const blocks = reliefwebListSources.format!(output);

@@ -40,8 +40,7 @@ const SECTIONS_VS_ARCHIVE =
 
 /**
  * Every field the full arm can carry. Declared required here and made `.partial()` in
- * `output` so the outline and archive arms — which carry none of the profile body — are
- * valid responses too.
+ * `output` for outlines with selected fields and archive pages carrying only identity.
  */
 const CountryFields = z.object({
   id: z.number().describe('ReliefWeb numeric country ID.'),
@@ -51,7 +50,9 @@ const CountryFields = z.object({
   urlAlias: z.string().describe('Canonical ReliefWeb URL for this country page.'),
   profileOverview: z
     .string()
-    .describe('Situation overview text from the ReliefWeb editorial team.'),
+    .describe(
+      'Editorial overview, absent when ReliefWeb supplies none. Use situation reports for a written summary.',
+    ),
   keyContent: z
     .array(
       z
@@ -108,7 +109,7 @@ const notFoundMessage = (iso3: string) =>
 export const reliefwebGetCountry = tool('reliefweb_get_country', {
   title: 'Get ReliefWeb Country Profile',
   description:
-    "Fetch a country profile from ReliefWeb by ISO3 code, including overview, humanitarian situation summary, key content links, active appeals and response plans, and useful external links. Country profiles are curated by OCHA editors and provide the authoritative situation summary for humanitarian responders. Each curated list also has an archive — thousands of entries deep for a long-running crisis — which the profile leaves out. Two alternative selectors, at most one per call: sections names parts of the profile to return, archive pages one list's archived entries in place of the profile. A profile over the response budget comes back as a section outline naming every section and its byte size. Nothing is truncated on any path.",
+    'Fetch a ReliefWeb country profile by ISO3 code for status and any active key content, appeals, response plans and useful links. For a written summary, use reliefweb_search_reports with country and format="Situation Report". Profiles omit archived links. Use archive to page one list\'s archived entries or sections to read parts of the profile in full. These selectors are mutually exclusive. An oversized profile includes the smallest whole sections that fit and an index of every section and its byte size.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     iso3: iso3Input(
@@ -126,6 +127,14 @@ export const reliefwebGetCountry = tool('reliefweb_get_country', {
       .describe('Requested and applied archive limits when the page size was clamped.'),
   },
   errors: [
+    {
+      reason: 'upstream_error',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
+      recovery:
+        'Wait and retry after the indicated delay. If ReliefWeb reports an unapproved appname or exhausted quota, resolve that first.',
+      thrownBy: 'service',
+    },
     {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,

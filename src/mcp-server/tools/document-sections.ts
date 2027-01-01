@@ -1,19 +1,17 @@
 /**
  * @fileoverview Shared outline-on-overflow wiring for the five by-ID detail tools
  * (`reliefweb_get_report`, `reliefweb_get_disaster`, `reliefweb_get_country`,
- * `reliefweb_get_job`, `reliefweb_get_training`). The mechanism itself is the framework
- * primitive (`outlineOnOverflow` / `selectSections` / `formatOutline` from
- * `@cyanheads/mcp-ts-core/utils`); this module only pins the input field, the output
- * arms, and the renderer so all five tools behave identically.
+ * `reliefweb_get_job`, `reliefweb_get_training`). Keep complete sections alongside
+ * the index while the serialized response fits the framework's byte budget.
  * @module mcp-server/tools/document-sections
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
 import type { OutlinePayload } from '@cyanheads/mcp-ts-core/utils';
 import {
+  DEFAULT_OUTLINE_BUDGET_BYTES,
   formatOutline,
   OUTLINE_VARIANT,
-  outlineOnOverflow,
   selectSections,
 } from '@cyanheads/mcp-ts-core/utils';
 
@@ -31,7 +29,7 @@ type ContentBlocks = ReturnType<typeof formatOutline>;
 export const OUTLINE_KIND = z
   .enum(['full', 'outline'])
   .describe(
-    'full when the record — or the sections asked for — is returned in whole; outline when the record exceeded the response budget and only its section index is returned.',
+    'full for the whole record or a requested selection. outline includes a complete section index and the smallest whole sections that fit.',
   );
 
 /**
@@ -69,21 +67,14 @@ export function sectionsInput(subject: string, alsoNote = '') {
     .array(z.string().describe('A section name exactly as the outline response spelled it.'))
     .optional()
     .describe(
-      `Sections of the ${subject} record to return, named by the sections[].name values an outline response lists. ` +
-        'Omit for the whole record, or for a section outline when the record is over the response budget. ' +
-        'Records are sparse, so a name this record does not carry is rejected with the names it does. ' +
-        "Identity metadata — the record's ID, its name, and its canonical URL — comes back alongside whatever is requested. " +
-        'The call is self-contained — the record is re-fetched and sliced, so no prior call has to be repeated.' +
-        alsoNote,
+      `Names from the ${subject} section index. Omit for the whole record or, above the response budget, the index and the smallest whole sections that fit. Each request fetches the record again and returns the selected sections in full with identity metadata (ID, name or title, and canonical URL when available). An unknown name is rejected with the names present on that record.${alsoNote}`,
     );
 }
 
 /**
  * The document when it fits, an outline when it does not, or the requested slice when
- * `sections` was supplied. Selection re-fetches rather than remembering: the upstream
- * lookup is deterministic on the ID, so the outline call and the selection call see the
- * same record. Budget is the framework default, identical across all five tools — a
- * per-tool threshold would make the same overflow behave differently by record type.
+ * `sections` was supplied. Explicit selections read fresh data without the default
+ * size limit. Count UTF-8 bytes here because the framework helper counts UTF-16 units.
  */
 export function documentOrOutline<T extends object>(
   doc: T,
@@ -91,32 +82,61 @@ export function documentOrOutline<T extends object>(
   alwaysKeep: string[],
 ): OutlineArm<T> {
   /**
-   * Both helpers are pure top-level key operations, but declare the index signature
-   * TypeScript never infers for an `interface`. The cast is the only bridge; the record
-   * comes back typed as the document it went in as.
+   * selectSections requires an index signature that TypeScript does not infer
+   * for an interface. Its projection keeps the input keys and value types.
    */
-  const record = doc as unknown as Record<string, unknown>;
+  const record = doc as Record<string, unknown>;
   if (sections?.length) {
     return {
       ...(selectSections(record, sections, { alwaysKeep }) as Partial<T>),
       kind: 'full' as const,
     };
   }
-  const result = outlineOnOverflow(record);
-  if (result.kind === 'outline') {
-    return { kind: 'outline', sections: result.sections, outlineNotice: result.notice };
+  const full = { ...doc, kind: 'full' as const };
+  if (serializedBytes(full) <= DEFAULT_OUTLINE_BUDGET_BYTES) return full;
+
+  const index = Object.entries(record)
+    .filter(([, value]) => value !== undefined)
+    .map(([name, value]) => ({ name, bytes: serializedBytes(value) }))
+    .sort((a, b) => b.bytes - a.bytes);
+  const kept: Record<string, unknown> = Object.create(null);
+  let outlineNotice = omittedNotice(index);
+  // Charge each value once. Adding it also shortens the notice, so price the new envelope.
+  let keptBytes = 0;
+  for (const [position, { name, bytes }] of index.toReversed().entries()) {
+    const remaining = index.length - position - 1;
+    if (remaining === 0) break;
+    const candidate = omittedNotice(index.slice(0, remaining));
+    const envelope = { kind: 'outline', sections: index, outlineNotice: candidate };
+    const nextBytes = keptBytes + serializedBytes(name) + 2 + bytes; // comma and colon
+    if (serializedBytes(envelope) + nextBytes > DEFAULT_OUTLINE_BUDGET_BYTES) break;
+    kept[name] = record[name];
+    keptBytes = nextBytes;
+    outlineNotice = candidate;
   }
-  return { ...(result as unknown as Partial<T>), kind: 'full' as const };
+  return { ...kept, kind: 'outline', sections: index, outlineNotice };
+}
+
+function serializedBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function omittedNotice(omitted: OutlinePayload['sections']): string {
+  const summary = omitted.map(({ name, bytes }) => `${name} (${bytes} bytes)`).join(', ');
+  const example = omitted.slice(-1).map(({ name }) => name);
+  return `Omitted ${summary}. Re-call with sections:[...] to read whole sections, for example sections:${JSON.stringify(example)}. A selection can exceed the outline budget.`;
 }
 
 /** What {@link documentOrOutline} returns: the record (or a slice of it), or its outline. */
-export type OutlineArm<T> =
-  | (Partial<T> & { kind: 'full' })
-  | {
-      kind: 'outline';
-      outlineNotice: OutlinePayload['notice'];
-      sections: OutlinePayload['sections'];
-    };
+export type OutlineArm<T> = Partial<T> &
+  (
+    | { kind: 'full' }
+    | {
+        kind: 'outline';
+        outlineNotice: OutlinePayload['notice'];
+        sections: OutlinePayload['sections'];
+      }
+  );
 
 /**
  * Renders the outline arm. Keyed on `sections` presence, never on `kind`: each arm's own
@@ -133,13 +153,14 @@ export type OutlineArm<T> =
  * `tool()` enforces at compile time and re-parses at runtime.
  */
 export function renderOutline(result: {
+  id?: number | undefined;
   kind: string;
   outlineNotice?: string | undefined;
   sections?: Array<{ bytes: number; name: string }> | undefined;
 }): ContentBlocks {
   if (!result.sections) return [];
   return [
-    { type: 'text', text: `**Mode:** ${result.kind}` },
+    ...(result.id == null ? [{ type: 'text' as const, text: `**Mode:** ${result.kind}` }] : []),
     ...formatOutline({
       kind: 'outline',
       sections: result.sections,

@@ -1,7 +1,6 @@
 /**
  * @fileoverview Closed-vocabulary filter values for ReliefWeb — the verified value sets for
- * report `format.name`, disaster `status`, training `cost`, `theme.name`,
- * `career_categories.name`, and job `type.name`; resolution of a caller's spelling to the
+ * classifications, languages and experience levels, resolution of a caller's spelling to the
  * canonical one; and the rejection message naming what is valid.
  * @module services/reliefweb/vocabularies
  */
@@ -33,7 +32,7 @@ export const REPORT_FORMATS = [
  */
 export const DISASTER_STATUSES = ['alert', 'ongoing', 'past', 'alert-archive'] as const;
 
-/** Whole tags from the analysis preset's type.name facet. Other inputs remain word searches. */
+/** Whole tags from the analysis preset's type.name facet. */
 export const DISASTER_TYPES: readonly string[] = [
   'Cold Wave',
   'Drought',
@@ -60,6 +59,43 @@ export const DISASTER_TYPES: readonly string[] = [
 
 /** Complete training cost vocabulary; listings without cost metadata remain unclassified. */
 export const TRAINING_COSTS = ['free', 'fee-based'] as const;
+
+/** Listing and delivery languages share one code set, though not every preset uses all six. */
+export const LANGUAGES = ['en', 'fr', 'es', 'ar', 'ru', 'ot'] as const;
+/** Match one complete code or name. */
+export const LANGUAGE_MATCHING = {
+  aliases: { English: 'en', French: 'fr', Spanish: 'es', Arabic: 'ar', Russian: 'ru', Other: 'ot' },
+  key: (value: string) => value.toLowerCase(),
+} as const satisfies VocabularyOptions & { aliases: Record<string, (typeof LANGUAGES)[number]> };
+
+const experienceBands = [0, 3, 5, 10].map((start, index, starts) => {
+  const next = starts[index + 1];
+  return { start, range: next === undefined ? `${start}+` : `${start}-${next - 1}` };
+});
+
+/** Whole experience labels in both open and archived jobs. */
+export const EXPERIENCE_LEVELS = [...experienceBands.map(({ range }) => `${range} years`), 'N/A'];
+
+/** Preserve numeric punctuation so a decimal cannot become a range. */
+export const EXPERIENCE_MATCHING = {
+  multiValue: true,
+  key: (value: string) => {
+    const normalized = value
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/[\p{Pd}−]/gu, '-');
+    if (/^n(?: ?[/-] ?| )a$/.test(normalized)) return 'n/a';
+    const count = /^(0|[1-9]\d*)(?: ?years?)?$/.exec(normalized);
+    if (count) {
+      const years = Number(count[1]);
+      if (!Number.isSafeInteger(years)) return normalized;
+      return experienceBands.findLast(({ start }) => years >= start)?.range ?? normalized;
+    }
+    return /^(?:\d+ ?- ?\d+|\d+ ?\+)(?: ?years)?$/.test(normalized)
+      ? normalized.replaceAll(' ', '').replace(/years$/, '')
+      : normalized;
+  },
+} satisfies VocabularyOptions;
 
 /**
  * Complete `theme.name` vocabulary, shared by reports and jobs, ordered by report count and
@@ -128,6 +164,8 @@ export interface VocabularyOptions {
    * case-, spacing-, and punctuation-blind key as the entries.
    */
   aliases?: Readonly<Record<string, string>>;
+  /** Override general punctuation folding for values whose punctuation carries meaning. */
+  key?: (value: string) => string;
   /** Split on commas and resolve each value, for fields the service sends as an array. */
   multiValue?: boolean;
   /** Also resolve words that pick out one entry — see `resolveWords`. */
@@ -176,7 +214,7 @@ export interface VocabularyResolution {
   /**
    * Canonical spelling of every token, comma-joined in the caller's order — or, under
    * `wordMatch`, the one entry a list's words pick out together. Absent when the input was
-   * blank, omitted, or nothing but separators, and when any token failed to match — a
+   * blank or omitted, and when any token failed to match — a
    * partial value would silently drop the filter the caller asked for.
    */
   value?: string;
@@ -279,13 +317,15 @@ export function resolveVocabulary(
         .filter((token) => token.length > 0)
     : [trimmed];
 
+  if (!tokens.length) return { unmatched: [trimmed] };
+  const keyOf = options.key ?? matchKey;
   const byKey = new Map<string, string>();
   for (const entry of vocabulary) {
-    const key = matchKey(entry);
+    const key = keyOf(entry);
     if (!byKey.has(key)) byKey.set(key, entry);
   }
   for (const [alias, entry] of Object.entries(options.aliases ?? {})) {
-    const key = matchKey(alias);
+    const key = keyOf(alias);
     if (!byKey.has(key)) byKey.set(key, entry);
   }
   const owners = options.wordMatch ? wordOwners(vocabulary) : undefined;
@@ -298,13 +338,31 @@ export function resolveVocabulary(
   const canonical: string[] = [];
   const unmatched: string[] = [];
   for (const token of tokens) {
-    const match = byKey.get(matchKey(token)) ?? (owners && resolveWords(token, owners));
+    const match = byKey.get(keyOf(token)) ?? (owners && resolveWords(token, owners));
     if (match) canonical.push(match);
     else unmatched.push(token);
   }
 
-  if (unmatched.length > 0 || canonical.length === 0) return { unmatched };
+  if (unmatched.length > 0) return { unmatched };
   return { value: canonical.join(','), unmatched };
+}
+
+const disasterWords = new Set(DISASTER_TYPES.flatMap(wordsOf));
+// These words leave ReliefWeb's type.name results unchanged in a compound.
+const stopWords = new Set(
+  'a an and are as at be but by for if in into is it no not of on or such that the their then there these they this to was will with'.split(
+    ' ',
+  ),
+);
+
+/** Keep analyzed searches across tags, including stop words in a compound. */
+export function resolveDisasterType(value: string | undefined): VocabularyResolution {
+  const result = resolveVocabulary(value, DISASTER_TYPES);
+  if (!value || !result.unmatched.length) return result;
+  const words = wordsOf(value).filter((word) => !stopWords.has(word));
+  return words.length && words.every((word) => disasterWords.has(word))
+    ? { value, unmatched: [] }
+    : result;
 }
 
 /**

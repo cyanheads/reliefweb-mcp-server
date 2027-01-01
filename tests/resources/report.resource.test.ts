@@ -40,7 +40,10 @@ describe('reportResource', () => {
     };
     mockGetReport.mockResolvedValue(report);
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/1234567') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/1234567'),
+    });
     const result = await reportResource.handler({ id: '1234567' }, ctx);
 
     expect(result).toMatchObject({ id: 1234567, title: 'Syria Flash Update' });
@@ -50,14 +53,20 @@ describe('reportResource', () => {
   it('parses string ID to integer for service call', async () => {
     mockGetReport.mockResolvedValue({ id: 42, title: 'Test Report' });
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/42') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/42'),
+    });
     await reportResource.handler({ id: '42' }, ctx);
 
     expect(mockGetReport).toHaveBeenCalledWith(42, ctx);
   });
 
   it('throws ValidationError for non-numeric ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/abc') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/abc'),
+    });
 
     await expect(reportResource.handler({ id: 'abc' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -66,7 +75,10 @@ describe('reportResource', () => {
   });
 
   it('throws ValidationError for zero ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/0') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/0'),
+    });
 
     await expect(reportResource.handler({ id: '0' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -75,7 +87,10 @@ describe('reportResource', () => {
   });
 
   it('throws ValidationError for negative ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/-5') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/-5'),
+    });
 
     await expect(reportResource.handler({ id: '-5' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -84,7 +99,10 @@ describe('reportResource', () => {
   });
 
   it('rejects an ID with trailing junk instead of serving the numeric prefix', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/4221539junk') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/4221539junk'),
+    });
 
     await expect(reportResource.handler({ id: '4221539junk' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -93,7 +111,10 @@ describe('reportResource', () => {
   });
 
   it('throws ValidationError for a float ID string', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/1.5') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/1.5'),
+    });
 
     await expect(reportResource.handler({ id: '1.5' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -102,7 +123,10 @@ describe('reportResource', () => {
   });
 
   it('rejects scientific notation rather than reading its leading digit', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/1e3') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/1e3'),
+    });
 
     await expect(reportResource.handler({ id: '1e3' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -111,7 +135,10 @@ describe('reportResource', () => {
   });
 
   it('names the rejected ID and what a valid one looks like', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/4221539junk') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/4221539junk'),
+    });
 
     const err = (await Promise.resolve(reportResource.handler({ id: '4221539junk' }, ctx)).catch(
       (e: unknown) => e,
@@ -122,7 +149,10 @@ describe('reportResource', () => {
   });
 
   it('rejects a zero-padded ID, naming the leading zero as the reason', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/004221539') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/004221539'),
+    });
 
     const err = (await Promise.resolve(reportResource.handler({ id: '004221539' }, ctx)).catch(
       (e: unknown) => e,
@@ -136,35 +166,46 @@ describe('reportResource', () => {
   it('throws NotFound when report does not exist', async () => {
     mockGetReport.mockResolvedValue(null);
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/9999999') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/9999999'),
+    });
 
     await expect(reportResource.handler({ id: '9999999' }, ctx)).rejects.toMatchObject({
       code: JsonRpcErrorCode.NotFound,
+      data: { reason: 'not_found' },
     });
   });
 
   it('handles sparse report without body or optional fields', async () => {
     mockGetReport.mockResolvedValue({ id: 111, title: 'Binary-only Report' });
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/111') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/111'),
+    });
     const result = await reportResource.handler({ id: '111' }, ctx);
 
     expect(result).toMatchObject({ id: 111, title: 'Binary-only Report' });
   });
 
   it('does not expose API keys or secrets in error messages', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/notanumber') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/notanumber'),
+    });
 
-    try {
-      await reportResource.handler({ id: 'notanumber' }, ctx);
-      expect.fail('should have thrown');
-    } catch (err: unknown) {
-      const message = String((err as { message?: string }).message ?? err);
+    const pending = Promise.resolve(reportResource.handler({ id: 'notanumber' }, ctx));
+    await expect(pending).rejects.toMatchObject({
+      code: VALIDATION_CODE,
+      message: expect.any(String),
+    });
+    await pending.catch(({ message }: Error) => {
       expect(message).not.toMatch(/api[_-]?key/i);
       expect(message).not.toMatch(/token/i);
       expect(message).not.toMatch(/secret/i);
       expect(message).not.toMatch(/password/i);
-    }
+    });
     expect(mockGetReport).not.toHaveBeenCalled();
   });
 
@@ -177,7 +218,10 @@ describe('reportResource', () => {
     ];
 
     for (const attempt of injectionAttempts) {
-      const ctx = createMockContext({ uri: new URL('reliefweb://reports/x') });
+      const ctx = createMockContext({
+        errors: reportResource.errors,
+        uri: new URL('reliefweb://reports/x'),
+      });
       await expect(reportResource.handler({ id: attempt }, ctx)).rejects.toMatchObject({
         code: VALIDATION_CODE,
       });
@@ -186,7 +230,10 @@ describe('reportResource', () => {
   });
 
   it('rejects an all-digit ID past the exact-integer range instead of querying a rounded one', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/9007199254740993') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/9007199254740993'),
+    });
 
     const err = (await Promise.resolve(
       reportResource.handler({ id: '9007199254740993' }, ctx),
@@ -200,7 +247,10 @@ describe('reportResource', () => {
 
   it('rejects a thousand-digit ID rather than resolving it to Infinity', async () => {
     const oversized = '9'.repeat(1000);
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/x') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/x'),
+    });
 
     const err = (await Promise.resolve(reportResource.handler({ id: oversized }, ctx)).catch(
       (e: unknown) => e,
@@ -212,7 +262,10 @@ describe('reportResource', () => {
 
   it('still resolves the largest exactly-representable ID', async () => {
     mockGetReport.mockResolvedValue({ id: 9007199254740991, title: 'Boundary' });
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/9007199254740991') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/9007199254740991'),
+    });
 
     await reportResource.handler({ id: '9007199254740991' }, ctx);
 
@@ -257,7 +310,10 @@ describe('report resource through the real service', () => {
       }),
     );
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/4186055') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/4186055'),
+    });
 
     expect(await reportResource.handler({ id: '4186055' }, ctx)).toMatchObject({
       primaryCountryIso3: 'AFG',

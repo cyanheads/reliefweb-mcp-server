@@ -49,7 +49,10 @@ describe('archived disaster resource through the real service', () => {
           })
         : new Response('{}', { status: 404 });
     });
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/52675') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/52675'),
+    });
     expect(await disasterResource.handler({ id: '52675' }, ctx)).toEqual({
       id: 52675,
       name: 'Archived alert',
@@ -75,6 +78,7 @@ describe('archived disaster resource through the real service', () => {
             id: 52467,
             fields: {
               name: 'Afghanistan: Earthquake - Nov 2025',
+              related_glide: ['EQ-2025-000202-AFG', 'Removed'],
               primary_country: { name: 'Afghanistan', iso3: 'afg' },
               country: [{ name: 'Afghanistan', iso3: 'afg' }],
               profile: {
@@ -88,10 +92,14 @@ describe('archived disaster resource through the real service', () => {
       }),
     );
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/52467') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/52467'),
+    });
 
     expect(await disasterResource.handler({ id: '52467' }, ctx)).toMatchObject({
       primaryCountryIso3: 'AFG',
+      relatedGlides: ['EQ-2025-000202-AFG'],
       countryIso3s: ['AFG'],
       keyContent: [
         { title: 'Flash Update', url: 'https://reliefweb.int/node/4236883', reportId: 4236883 },
@@ -130,18 +138,21 @@ describe('description and profile overview through the real service', () => {
     vi.unstubAllEnvs();
   });
 
-  it('carries an identical overview once, flagged, and leaves prefix and absent overviews as stored', async () => {
+  it('distinguishes prefix, absent and identical overviews without repeating text', async () => {
     const read = (id: number) =>
       disasterResource.handler(
         { id: String(id) },
-        createMockContext({ uri: new URL(`reliefweb://disasters/${id}`) }),
+        createMockContext({
+          errors: disasterResource.errors,
+          uri: new URL(`reliefweb://disasters/${id}`),
+        }),
       );
 
     expect(await read(402)).toEqual({
       id: 402,
       name: 'Prefix',
       description: `Text.${linkTail}`,
-      profileOverview: 'Text.',
+      profileOverviewInDescription: true,
     });
     expect(await read(403)).toEqual({ id: 403, name: 'Absent', description: 'Text.' });
     expect(await read(401)).toEqual({
@@ -174,7 +185,10 @@ describe('disasterResource', () => {
     };
     mockGetDisaster.mockResolvedValue(disaster);
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/55555') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/55555'),
+    });
     const result = await disasterResource.handler({ id: '55555' }, ctx);
 
     expect(result).toMatchObject({ id: 55555, name: 'Turkey: Earthquake 2023' });
@@ -184,14 +198,20 @@ describe('disasterResource', () => {
   it('parses string ID to integer for service call', async () => {
     mockGetDisaster.mockResolvedValue({ id: 12345, name: 'Test Disaster' });
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/12345') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/12345'),
+    });
     await disasterResource.handler({ id: '12345' }, ctx);
 
     expect(mockGetDisaster).toHaveBeenCalledWith(12345, ctx);
   });
 
   it('throws ValidationError for non-numeric ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/abc') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/abc'),
+    });
 
     await expect(disasterResource.handler({ id: 'abc' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -200,7 +220,10 @@ describe('disasterResource', () => {
   });
 
   it('throws ValidationError for zero ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/0') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/0'),
+    });
 
     await expect(disasterResource.handler({ id: '0' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -209,7 +232,10 @@ describe('disasterResource', () => {
   });
 
   it('throws ValidationError for negative ID', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/-1') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/-1'),
+    });
 
     await expect(disasterResource.handler({ id: '-1' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -218,7 +244,10 @@ describe('disasterResource', () => {
   });
 
   it('throws ValidationError for float ID string', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/1.5') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/1.5'),
+    });
 
     await expect(disasterResource.handler({ id: '1.5' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -227,7 +256,10 @@ describe('disasterResource', () => {
   });
 
   it('rejects an ID with trailing junk instead of serving the numeric prefix', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/51470junk') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/51470junk'),
+    });
 
     await expect(disasterResource.handler({ id: '51470junk' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -236,7 +268,10 @@ describe('disasterResource', () => {
   });
 
   it('rejects scientific notation rather than reading its leading digit', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/1e3') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/1e3'),
+    });
 
     await expect(disasterResource.handler({ id: '1e3' }, ctx)).rejects.toMatchObject({
       code: VALIDATION_CODE,
@@ -246,7 +281,10 @@ describe('disasterResource', () => {
 
   it('rejects whitespace padding and a signed ID', async () => {
     for (const id of [' 51470', '51470 ', '+51470']) {
-      const ctx = createMockContext({ uri: new URL('reliefweb://disasters/x') });
+      const ctx = createMockContext({
+        errors: disasterResource.errors,
+        uri: new URL('reliefweb://disasters/x'),
+      });
       await expect(disasterResource.handler({ id }, ctx)).rejects.toMatchObject({
         code: VALIDATION_CODE,
       });
@@ -257,35 +295,46 @@ describe('disasterResource', () => {
   it('throws NotFound when disaster does not exist', async () => {
     mockGetDisaster.mockResolvedValue(null);
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/9999999') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/9999999'),
+    });
 
     await expect(disasterResource.handler({ id: '9999999' }, ctx)).rejects.toMatchObject({
       code: JsonRpcErrorCode.NotFound,
+      data: { reason: 'not_found' },
     });
   });
 
   it('handles sparse disaster without profile fields', async () => {
     mockGetDisaster.mockResolvedValue({ id: 1, name: 'Minimal Disaster', status: 'past' });
 
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/1') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/1'),
+    });
     const result = await disasterResource.handler({ id: '1' }, ctx);
 
     expect(result).toMatchObject({ id: 1, name: 'Minimal Disaster' });
   });
 
   it('does not expose API keys or secrets in error messages', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://disasters/notanumber') });
+    const ctx = createMockContext({
+      errors: disasterResource.errors,
+      uri: new URL('reliefweb://disasters/notanumber'),
+    });
 
-    try {
-      await disasterResource.handler({ id: 'notanumber' }, ctx);
-      expect.fail('should have thrown');
-    } catch (err: unknown) {
-      const message = String((err as { message?: string }).message ?? err);
+    const pending = Promise.resolve(disasterResource.handler({ id: 'notanumber' }, ctx));
+    await expect(pending).rejects.toMatchObject({
+      code: VALIDATION_CODE,
+      message: expect.any(String),
+    });
+    await pending.catch(({ message }: Error) => {
       expect(message).not.toMatch(/api[_-]?key/i);
       expect(message).not.toMatch(/token/i);
       expect(message).not.toMatch(/secret/i);
       expect(message).not.toMatch(/password/i);
-    }
+    });
     expect(mockGetDisaster).not.toHaveBeenCalled();
   });
 
@@ -299,7 +348,10 @@ describe('disasterResource', () => {
     ];
 
     for (const attempt of injectionAttempts) {
-      const ctx = createMockContext({ uri: new URL('reliefweb://disasters/x') });
+      const ctx = createMockContext({
+        errors: disasterResource.errors,
+        uri: new URL('reliefweb://disasters/x'),
+      });
       await expect(disasterResource.handler({ id: attempt }, ctx)).rejects.toMatchObject({
         code: VALIDATION_CODE,
       });

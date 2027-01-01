@@ -28,9 +28,6 @@ export function pagedPastEndNotice(args: {
   limit: number;
 }): string {
   const { subject, offset, totalCount, limit } = args;
-  return (
-    `Offset ${offset} is past the end of this result set — ${totalCount} ${subject} matched, ` +
-    `so the last page starts at offset ${lastPageOffset(totalCount, limit)}. ` +
-    'The filters are fine; re-run with an offset inside that range.'
-  );
+  const noun = totalCount === 1 ? 'record' : subject;
+  return `Offset ${offset} is past the end of this result set — ${totalCount} ${noun} matched, so the last page starts at offset ${lastPageOffset(totalCount, limit)}. The filters are fine; re-run with an offset inside that range.`;
 }

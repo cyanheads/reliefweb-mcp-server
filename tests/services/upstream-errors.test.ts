@@ -6,13 +6,22 @@
  */
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { httpErrorFromResponse } from '@cyanheads/mcp-ts-core/utils';
 import { describe, expect, it } from 'vitest';
 import {
+  upstreamHttpError as classifyHttpError,
   isRejectedQueryError,
   rejectedQueryMessage,
   upstreamErrorMessage,
-  upstreamHttpError,
 } from '@/services/reliefweb/upstream-errors.js';
+
+async function upstreamHttpError(response: Response, data: Record<string, unknown>) {
+  return classifyHttpError(
+    await httpErrorFromResponse(response, { data }),
+    data,
+    'secret-operator-appname',
+  );
+}
 
 /**
  * Minimal non-OK `Response` stand-in. `httpErrorFromResponse` reads `status`,
@@ -143,7 +152,7 @@ describe('upstreamHttpError — client-visible data', () => {
     expect(err.data).toEqual({
       contentType: 'reports',
       id: 1,
-      retryAfter: '120',
+      retryAfter: 120,
       upstreamMessage: 'The search backend is temporarily unavailable. Please try again later.',
     });
   });

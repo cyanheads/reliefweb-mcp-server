@@ -25,23 +25,38 @@ function posted() {
   return JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body));
 }
 
-it.each(['Cyclone', 'Storm', 'Wave', 'Slide', 'Flood Earthquake', 'Flood,Drought', 'unlisted'])(
-  'preserves the word search for %s',
-  async (disaster_type) => {
-    const result = await runToolContract(reliefwebSearchDisasters, {
-      disaster_type,
-      include_archived: true,
-    });
-    expect(posted()).toMatchObject({
-      filter: { field: 'type.name', value: disaster_type },
-      preset: 'analysis',
-    });
-    expect(result.structuredContent).toMatchObject({
-      appliedFilters: { disasterType: disaster_type },
-    });
-    expect(JSON.stringify(result.content)).toContain(disaster_type);
-  },
-);
+it('rejects an unlisted type before fetching', async () => {
+  const result = await runToolContract(reliefwebSearchDisasters, { disaster_type: 'unlisted' });
+  expect(result.structuredContent).toMatchObject({
+    error: { data: { reason: 'unknown_disaster_type' } },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  'Cyclone',
+  'Storm',
+  'Wave',
+  'Slide',
+  'Flood Earthquake',
+  'Flood,Drought',
+  'Flood and Earthquake',
+  'Flood OR Earthquake',
+  'Flood of Earthquake',
+])('preserves the word search for %s', async (disaster_type) => {
+  const result = await runToolContract(reliefwebSearchDisasters, {
+    disaster_type,
+    include_archived: true,
+  });
+  expect(posted()).toMatchObject({
+    filter: { field: 'type.name', value: disaster_type },
+    preset: 'analysis',
+  });
+  expect(result.structuredContent).toMatchObject({
+    appliedFilters: { disasterType: disaster_type },
+  });
+  expect(JSON.stringify(result.content)).toContain(disaster_type);
+});
 
 it('omits blank type filters', async () => {
   const result = await runToolContract(reliefwebSearchDisasters, { disaster_type: ' ' });

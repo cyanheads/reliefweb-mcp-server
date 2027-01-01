@@ -7,30 +7,32 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { countryCodesInput, parseCountryCodes } from '@/mcp-server/tools/country-codes.js';
+import { dateBound, resolveBound } from '@/mcp-server/tools/date-bound.js';
+import { facetSchemas, renderFacets, resolveFacets } from '@/mcp-server/tools/facets.js';
 import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
-import {
-  currentDateBound,
-  DATE_BOUND_FORMAT_MESSAGE,
-  DATE_BOUND_PATTERN,
-  InvalidDateBoundError,
-  resolveDateBound,
-} from '@/services/reliefweb/date-utils.js';
+import { normalizePhrases, optionalVocabulary } from '@/mcp-server/tools/search-input.js';
+import { currentDateBound } from '@/services/reliefweb/date-utils.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
 import { TRAINING_DEFAULT_SORT } from '@/services/reliefweb/types.js';
 import {
   isRejectedQueryError,
   rejectedQueryMessage,
+  upstreamErrorData,
   upstreamErrorMessage,
 } from '@/services/reliefweb/upstream-errors.js';
 import {
   CAREER_CATEGORIES,
   CAREER_CATEGORY_MATCHING,
+  LANGUAGE_MATCHING,
+  LANGUAGES,
   resolveVocabulary,
   TRAINING_COSTS,
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
+
+const facetsSchema = facetSchemas('training');
 
 export const reliefwebSearchTraining = tool('reliefweb_search_training', {
   title: 'Search ReliefWeb Training',
@@ -39,16 +41,23 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { query: 'text' },
   input: z.object({
+    facets: facetsSchema.input,
     text: z
       .string()
       .optional()
-      .describe('Full-text search query. Matches against training title and description.'),
+      .describe(
+        'Search training title and description. Terms use AND by default. Use double quotes for phrases, OR for alternatives and -word to exclude a word.',
+      ),
     country: countryCodesInput('training'),
-    source: z.string().optional().describe('Organization short name. Filters on source.shortname.'),
-    format: z
-      .enum(['on-site', 'online'])
+    source: z
+      .string()
       .optional()
-      .describe('Training format. Valid values: on-site, online. Filters on format.name.'),
+      .describe(
+        'Organization short or full name. Matches all IDs with that name, including archived sources. Separate organizations with commas to require all of them. If a name cannot be resolved, a notice explains the broader short-name word search.',
+      ),
+    format: optionalVocabulary(['on-site', 'online']).describe(
+      'Training format. Valid values: on-site, online. Filters on format.name.',
+    ),
     career_category: z
       .string()
       .optional()
@@ -59,7 +68,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       .string()
       .optional()
       .describe(
-        'Listing language code (ISO 639-1, e.g., en, fr, es). Case-insensitive; sent lower-cased, the form ReliefWeb stores. Filters on language.code; use training_language for the course delivery language.',
+        'Listing language. Use one code or name, ignoring case. Choose en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other). Filters on language.code.',
       ),
     cost: z
       .string()
@@ -71,36 +80,14 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       .string()
       .optional()
       .describe(
-        'Course delivery language code (ISO 639-1, e.g., en, fr, es). Case-insensitive; sent lower-cased. Filters on training_language.code independently of the listing language.',
+        'Course delivery language, independent of the listing language. Use one code or name, ignoring case. Choose en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other).',
       ),
-    date_start_from: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-06-01) or full ISO 8601 datetime (2024-06-01T00:00:00+00:00).',
-          ),
-      ])
-      .optional()
-      .describe(
-        'Training start date lower bound. Filters on date.start — use to find training starting after a given date. A bare calendar date resolves to start of that day in UTC, and a datetime carrying any offset is resolved to UTC. A supplied bound leaves listings with no start date out. Omit this and date_start_to together to default the search to training starting from now plus listings with no start date, unless include_archived is set, which leaves the range open.',
-      ),
-    date_start_to: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-12-31) or full ISO 8601 datetime (2024-12-31T23:59:59+00:00).',
-          ),
-      ])
-      .optional()
-      .describe(
-        'Training start date upper bound. Filters on date.start — pair with date_start_from for a window. A bare calendar date resolves to end of that day in UTC, and a datetime carrying any offset is resolved to UTC. Supplying this alone searches everything up to it, with no lower bound injected; listings with no start date are left out.',
-      ),
+    date_start_from: dateBound.describe(
+      'Training start date lower bound. Filters on date.start — use to find training starting after a given date. A bare calendar date resolves to start of that day in UTC, and a datetime carrying any offset is resolved to UTC. A supplied bound leaves listings with no start date out. Omit this and date_start_to together to default the search to training starting from now plus listings with no start date, unless include_archived is set, which leaves the range open.',
+    ),
+    date_start_to: dateBound.describe(
+      'Training start date upper bound. Filters on date.start — pair with date_start_from for a window. A bare calendar date resolves to end of that day in UTC, and a datetime carrying any offset is resolved to UTC. Supplying this alone searches everything up to it, with no lower bound injected; listings with no start date are left out.',
+    ),
     sort: z
       .string()
       .optional()
@@ -128,11 +115,17 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       ),
   }),
   output: z.object({
+    facets: facetsSchema.output,
     items: z
       .array(
         z
           .object({
             id: z.number().describe('ReliefWeb numeric training ID.'),
+            status: z
+              .string()
+              .optional()
+              .describe('Listing status supplied by ReliefWeb, such as published or expired.'),
+            cities: z.array(z.string()).optional().describe('Host cities when supplied.'),
             title: z.string().describe('Training title.'),
             dateStart: z.string().optional().describe('Training start date (ISO 8601).'),
             dateEnd: z.string().optional().describe('Training end date (ISO 8601).'),
@@ -156,7 +149,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
             languages: z
               .array(z.string())
               .optional()
-              .describe('Listing language codes (ISO 639-1).'),
+              .describe('Listing language codes, including ot for Other.'),
             cost: z
               .string()
               .optional()
@@ -164,7 +157,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
             trainingLanguages: z
               .array(z.string())
               .optional()
-              .describe('Course delivery language codes (ISO 639-1).'),
+              .describe('Course delivery language codes, including ot for Other.'),
             careerCategories: z
               .array(z.string())
               .optional()
@@ -184,7 +177,12 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
           .string()
           .optional()
           .describe('Country codes as normalized: uppercased ISO3, comma-separated when several.'),
-        source: z.string().optional().describe('Source short name filter applied.'),
+        source: z
+          .string()
+          .optional()
+          .describe(
+            'Source short names when they select the same organizations, otherwise the original input.',
+          ),
         format: z.string().optional().describe('Training format name filter applied.'),
         careerCategory: z
           .string()
@@ -245,6 +243,20 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
   },
   errors: [
     {
+      reason: 'unknown_language',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'language is not a recognized ReliefWeb language code or name.',
+      recovery:
+        'Set language to en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other).',
+    },
+    {
+      reason: 'unknown_training_language',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'training_language is not a recognized ReliefWeb language code or name.',
+      recovery:
+        'Set training_language to en (English), fr (French), es (Spanish), ar (Arabic), ru (Russian) or ot (Other).',
+    },
+    {
       reason: 'unknown_cost',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'The cost value does not name a ReliefWeb training cost category.',
@@ -274,7 +286,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
     {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'The ReliefWeb API was unreachable, timed out, or returned a server error.',
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
       recovery:
         'Wait a moment and retry. If the message names a configuration or quota problem — an unapproved appname, or the 1,000 calls/day limit — that must be resolved before any retry can succeed.',
     },
@@ -287,7 +299,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       'reliefweb_search_training',
       ctx,
     );
-    const input = { ...requestedInput, limit };
+    const input = { ...requestedInput, text: normalizePhrases(requestedInput.text), limit };
     ctx.log.info('reliefweb_search_training', {
       text: input.text,
       country: input.country,
@@ -297,21 +309,9 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
 
     const countryCodes = parseCountryCodes(input.country);
     const country = countryCodes?.join(',');
-    const resolveBound = (field: 'date_start_from' | 'date_start_to', bound: 'from' | 'to') => {
-      try {
-        return resolveDateBound(input[field], bound);
-      } catch (error) {
-        if (error instanceof InvalidDateBoundError) {
-          throw ctx.fail(
-            'invalid_date',
-            `Invalid ${field} value "${error.value}". ${DATE_BOUND_FORMAT_MESSAGE}`,
-          );
-        }
-        throw error;
-      }
-    };
-    const dateStartTo = resolveBound('date_start_to', 'to');
-    const explicitStartFrom = resolveBound('date_start_from', 'from');
+    const invalidDate = (message: string) => ctx.fail('invalid_date', message);
+    const dateStartTo = resolveBound(input.date_start_to, 'date_start_to', invalidDate);
+    const explicitStartFrom = resolveBound(input.date_start_from, 'date_start_from', invalidDate);
     /**
      * An unbounded search is asking what is coming up, but date.start:asc opens on the
      * oldest listing in the corpus — every training that already started sorts ahead of
@@ -347,9 +347,23 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
         ),
       );
     }
-    // ReliefWeb stores language codes lower-cased, and both fields match case-sensitively.
-    const language = input.language?.trim().toLowerCase() || undefined;
-    const trainingLanguage = input.training_language?.trim().toLowerCase() || undefined;
+    const { value: language, unmatched } = resolveVocabulary(
+      input.language,
+      LANGUAGES,
+      LANGUAGE_MATCHING,
+    );
+    if (unmatched.length)
+      throw ctx.fail('unknown_language', `Unknown language "${input.language}".`);
+    const { value: trainingLanguage, unmatched: unknownDelivery } = resolveVocabulary(
+      input.training_language,
+      LANGUAGES,
+      LANGUAGE_MATCHING,
+    );
+    if (unknownDelivery.length)
+      throw ctx.fail(
+        'unknown_training_language',
+        `Unknown training_language "${input.training_language}".`,
+      );
 
     const appliedFilters = {
       ...(input.text?.trim() ? { text: input.text } : {}),
@@ -369,9 +383,11 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       offset: input.offset,
     };
 
+    const notices: string[] = [];
     const result = await getReliefWebService()
       .searchTraining(
         {
+          ...resolveFacets(input.facets, 'reliefweb_search_training', ctx, notices),
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
           ...(input.source?.trim() ? { source: input.source } : {}),
@@ -391,6 +407,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
         ctx,
       )
       .catch((err: unknown) => {
+        ctx.signal.throwIfAborted();
         if (isRejectedQueryError(err)) {
           throw ctx.fail('invalid_query', rejectedQueryMessage('training', err), undefined, {
             cause: err,
@@ -399,15 +416,17 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
         throw ctx.fail(
           'upstream_error',
           upstreamErrorMessage('ReliefWeb API error while searching training.', err),
-          undefined,
+          upstreamErrorData(err),
           { cause: err },
         );
       });
 
     ctx.enrich.total(result.totalCount);
+    if (result.sourceEcho) appliedFilters.source = result.sourceEcho;
+    if (result.sourceNotice) notices.push(result.sourceNotice);
 
     if (result.items.length === 0 && result.totalCount > 0) {
-      notice(
+      notices.push(
         pagedPastEndNotice({
           subject: 'training listings',
           offset: input.offset,
@@ -419,7 +438,7 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       const filters: string[] = [];
       if (input.text) filters.push(`text="${input.text}"`);
       if (country) filters.push(`country=${country}`);
-      if (input.source) filters.push(`source="${input.source}"`);
+      if (appliedFilters.source) filters.push(`source="${appliedFilters.source}"`);
       if (input.format) filters.push(`format="${input.format}"`);
       if (careerCategory.value) filters.push(`career_category="${careerCategory.value}"`);
       if (language) filters.push(`language=${language}`);
@@ -428,19 +447,30 @@ export const reliefwebSearchTraining = tool('reliefweb_search_training', {
       if (explicitStartFrom) filters.push(`start_from=${explicitStartFrom}`);
       if (upcomingFrom) filters.push(`start_from=${upcomingFrom} or no start date`);
       if (dateStartTo) filters.push(`start_to=${dateStartTo}`);
-      notice(
+      notices.push(
         `No training matched ${filters.length > 0 ? filters.join(', ') : 'the given filters'}. Try broader keywords, widen or remove the date range, remove the cost or training_language filter, or set include_archived=true to search concluded listings as well.`,
       );
     }
 
-    return { items: result.items, appliedFilters };
+    if (notices.length > 0) notice(notices.join(' '));
+    return {
+      items: result.items,
+      appliedFilters,
+      ...(result.facets ? { facets: result.facets } : {}),
+    };
   },
 
   format: (result) => {
-    const lines: string[] = [renderAppliedFilters(result.appliedFilters)];
+    const lines: string[] = [
+      renderAppliedFilters(result.appliedFilters),
+      ...renderFacets(result.facets),
+    ];
     for (const item of result.items) {
       lines.push(`\n**${escapeMarkdownInline(item.title)}**`);
       lines.push(`**ID:** ${item.id}`);
+      if (item.status) lines.push(`**Status:** ${escapeMarkdownInline(item.status)}`);
+      if (item.cities?.length)
+        lines.push(`**Cities:** ${escapeMarkdownInline(item.cities.join(', '))}`);
       if (item.sources?.length)
         lines.push(`**Organizer:** ${escapeMarkdownInline(item.sources.join(', '))}`);
       if (item.formats?.length)

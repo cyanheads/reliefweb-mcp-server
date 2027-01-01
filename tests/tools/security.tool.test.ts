@@ -106,8 +106,7 @@ describe('security: input handling across search tools', () => {
     },
   );
 
-  /** `list_sources` has no `appliedFilters` output field — its echo is the notice, covered below. */
-  it.each(TEXT_TOOLS.filter(([label]) => label !== 'list_sources'))(
+  it.each(TEXT_TOOLS)(
     '%s: echoes every injection string back in appliedFilters byte-identical',
     async (_l, def) => {
       for (const str of INJECTION_STRINGS) {
@@ -139,6 +138,10 @@ describe('security: date parameters reject injection payloads at the schema', ()
     ['search_reports.date_to', reliefwebSearchReports, 'date_to'],
     ['search_disasters.date_from', reliefwebSearchDisasters, 'date_from'],
     ['search_disasters.date_to', reliefwebSearchDisasters, 'date_to'],
+    ['search_disasters.event_from', reliefwebSearchDisasters, 'event_from'],
+    ['search_disasters.event_to', reliefwebSearchDisasters, 'event_to'],
+    ['search_jobs.date_from', reliefwebSearchJobs, 'date_from'],
+    ['search_jobs.date_to', reliefwebSearchJobs, 'date_to'],
     ['search_training.date_start_from', reliefwebSearchTraining, 'date_start_from'],
     ['search_training.date_start_to', reliefwebSearchTraining, 'date_start_to'],
   ] as const;
@@ -281,16 +284,17 @@ describe('security: tool outputs do not leak env values', () => {
     const ctx = createMockContext({ errors: reliefwebGetCountry.errors });
     const input = reliefwebGetCountry.input.parse({ iso3: 'ZZZ' });
 
-    try {
-      await reliefwebGetCountry.handler(input, ctx);
-      expect.fail('should have thrown');
-    } catch (err: unknown) {
-      const message = String((err as { message?: string }).message ?? err);
+    const pending = Promise.resolve(reliefwebGetCountry.handler(input, ctx));
+    await expect(pending).rejects.toMatchObject({
+      data: { reason: 'not_found' },
+      message: expect.any(String),
+    });
+    await pending.catch(({ message }: Error) => {
       expect(message).not.toMatch(/RELIEFWEB_API_KEY/i);
       expect(message).not.toMatch(/process\.env/i);
       expect(message).not.toMatch(/\bpassword\b/i);
       expect(message).not.toMatch(/\bsecret\b/i);
-    }
+    });
   });
 
   it('get_report: not_found error message does not reference internal env vars', async () => {
@@ -299,15 +303,16 @@ describe('security: tool outputs do not leak env values', () => {
     const ctx = createMockContext({ errors: reliefwebGetReport.errors });
     const input = reliefwebGetReport.input.parse({ id: 9999999 });
 
-    try {
-      await reliefwebGetReport.handler(input, ctx);
-      expect.fail('should have thrown');
-    } catch (err: unknown) {
-      const message = String((err as { message?: string }).message ?? err);
+    const pending = Promise.resolve(reliefwebGetReport.handler(input, ctx));
+    await expect(pending).rejects.toMatchObject({
+      data: { reason: 'not_found' },
+      message: expect.any(String),
+    });
+    await pending.catch(({ message }: Error) => {
       expect(message).not.toMatch(/RELIEFWEB_API_KEY/i);
       expect(message).not.toMatch(/process\.env/i);
       expect(message).not.toMatch(/\bsecret\b/i);
-    }
+    });
   });
 
   it('get_disaster: not_found error message does not reference internal env vars', async () => {
@@ -316,15 +321,16 @@ describe('security: tool outputs do not leak env values', () => {
     const ctx = createMockContext({ errors: reliefwebGetDisaster.errors });
     const input = reliefwebGetDisaster.input.parse({ id: 9999999 });
 
-    try {
-      await reliefwebGetDisaster.handler(input, ctx);
-      expect.fail('should have thrown');
-    } catch (err: unknown) {
-      const message = String((err as { message?: string }).message ?? err);
+    const pending = Promise.resolve(reliefwebGetDisaster.handler(input, ctx));
+    await expect(pending).rejects.toMatchObject({
+      data: { reason: 'not_found' },
+      message: expect.any(String),
+    });
+    await pending.catch(({ message }: Error) => {
       expect(message).not.toMatch(/RELIEFWEB_API_KEY/i);
       expect(message).not.toMatch(/process\.env/i);
       expect(message).not.toMatch(/\bsecret\b/i);
-    }
+    });
   });
 });
 

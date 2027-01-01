@@ -23,7 +23,7 @@ const TRAINING_IDENTITY = ['id', 'title', 'urlAlias'];
 
 /**
  * Every field the full arm can carry. Declared required here and made `.partial()` in
- * `output` so the outline arm — which carries none of them — is a valid response too.
+ * `output` so an outline can include only the whole sections that fit.
  */
 const TrainingFields = z.object({
   id: z.number().describe('ReliefWeb numeric training ID.'),
@@ -46,10 +46,10 @@ const TrainingFields = z.object({
   themes: z.array(z.string()).describe('Humanitarian theme/sector names.'),
   formats: z.array(z.string()).describe('Training format names: on-site or online.'),
   types: z.array(z.string()).describe('Training type names, such as Training/Workshop or Course.'),
-  languages: z.array(z.string()).describe('Language codes of the listing (ISO 639-1).'),
+  languages: z.array(z.string()).describe('ReliefWeb listing language codes (ot means Other).'),
   trainingLanguages: z
     .array(z.string())
-    .describe('Language codes the training is delivered in (ISO 639-1).'),
+    .describe('ReliefWeb delivery language codes (ot means Other).'),
   careerCategories: z.array(z.string()).describe('Career category names (humanitarian tracks).'),
   urlAlias: z.string().describe('Canonical ReliefWeb URL for this training listing.'),
   url: z.string().describe('ReliefWeb node URL for this training listing.'),
@@ -76,7 +76,7 @@ const TrainingOutput = z.object({
 export const reliefwebGetTraining = tool('reliefweb_get_training', {
   title: 'Get ReliefWeb Training',
   description:
-    'Fetch a training listing by ReliefWeb numeric ID with the full description, registration instructions, event link, cost and fee information, dates, languages, and organizing source. Use after reliefweb_search_training, which returns summaries without the description, registration instructions, or cost detail. Reaches concluded listings as well as current ones. A record over the response budget comes back as a section outline naming every section and its byte size; re-call with sections to pull only the ones needed. Nothing is truncated on either path.',
+    'Fetch a training listing by ReliefWeb numeric ID with the full description, registration instructions, event link, cost and fee information, dates, languages, and organizing source. Use after reliefweb_search_training, which returns summaries without the description, registration instructions, or cost detail. Reaches concluded listings as well as current ones. An oversized record includes the smallest whole sections that fit and an index of all section names and byte sizes. Request omitted sections in full with sections.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { training_id: 'id' },
   input: z.object({
@@ -89,6 +89,14 @@ export const reliefwebGetTraining = tool('reliefweb_get_training', {
   }),
   output: TrainingOutput,
   errors: [
+    {
+      reason: 'upstream_error',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
+      recovery:
+        'Wait and retry after the indicated delay. If ReliefWeb reports an unapproved appname or exhausted quota, resolve that first.',
+      thrownBy: 'service',
+    },
     {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,

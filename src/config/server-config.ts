@@ -12,7 +12,7 @@ const LimitConfigSchema = z.object({
   clampLimits: z
     .stringbool()
     .default(true)
-    .describe('Clamp over-cap page, archive and facet limits.'),
+    .describe('Clamp over-cap search, archive, facet and PDF page limits.'),
 });
 
 let limitConfig: z.infer<typeof LimitConfigSchema> | undefined;
@@ -25,7 +25,9 @@ export function getLimitConfig(): z.infer<typeof LimitConfigSchema> {
 
 const ServerConfigSchema = z.object({
   appName: z.string().min(1).describe('Pre-approved appname for the ReliefWeb API v2.'),
-  clampLimits: z.boolean().describe('Whether over-cap page, archive and facet limits are clamped.'),
+  clampLimits: z
+    .boolean()
+    .describe('Whether over-cap search, archive, facet and PDF page limits are clamped.'),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;

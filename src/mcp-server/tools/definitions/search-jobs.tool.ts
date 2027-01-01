@@ -7,18 +7,24 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { countryCodesInput, parseCountryCodes } from '@/mcp-server/tools/country-codes.js';
+import { dateBound, resolveBound } from '@/mcp-server/tools/date-bound.js';
+import { facetSchemas, renderFacets, resolveFacets } from '@/mcp-server/tools/facets.js';
 import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
+import { normalizePhrases } from '@/mcp-server/tools/search-input.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
 import {
   isRejectedQueryError,
   rejectedQueryMessage,
+  upstreamErrorData,
   upstreamErrorMessage,
 } from '@/services/reliefweb/upstream-errors.js';
 import {
   CAREER_CATEGORIES,
   CAREER_CATEGORY_MATCHING,
+  EXPERIENCE_LEVELS,
+  EXPERIENCE_MATCHING,
   JOB_TYPE_MATCHING,
   JOB_TYPES,
   resolveVocabulary,
@@ -27,6 +33,8 @@ import {
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
 
+const facetsSchema = facetSchemas('jobs');
+
 export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
   title: 'Search ReliefWeb Jobs',
   description:
@@ -34,17 +42,20 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { query: 'text' },
   input: z.object({
+    facets: facetsSchema.input,
     text: z
       .string()
       .optional()
       .describe(
-        'Full-text search query. Matches against job title, body, and key metadata fields.',
+        'Search job title, body and key metadata. Terms use AND by default. Use double quotes for phrases, OR for alternatives and -word to exclude a word.',
       ),
     country: countryCodesInput('jobs'),
     source: z
       .string()
       .optional()
-      .describe('Organization short name (e.g., UNHCR, OCHA, WFP). Filters on source.shortname.'),
+      .describe(
+        'Organization short or full name. Matches all IDs with that name, including archived sources. Separate organizations with commas to require all of them. If a name cannot be resolved, a notice explains the broader short-name word search.',
+      ),
     job_type: z
       .string()
       .optional()
@@ -67,8 +78,14 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       .string()
       .optional()
       .describe(
-        'Experience level (e.g., 0-2 years, 3-4 years, 5-9 years). Filters on experience.name.',
+        `Experience level. Choose ${EXPERIENCE_LEVELS.join(', ')}. You can omit years. A whole number of years selects its containing level (7 selects 5-9 years). Separate levels with commas to match any of them.`,
       ),
+    date_from: dateBound.describe(
+      'Earliest posting date (date.created). Use a calendar date for start of day UTC or an ISO 8601 datetime.',
+    ),
+    date_to: dateBound.describe(
+      'Latest posting date (date.created). Use a calendar date through 23:59:59 UTC or an ISO 8601 datetime. Use sort date.closing:asc for upcoming deadlines.',
+    ),
     sort: z
       .string()
       .optional()
@@ -96,11 +113,20 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       ),
   }),
   output: z.object({
+    facets: facetsSchema.output,
     items: z
       .array(
         z
           .object({
             id: z.number().describe('ReliefWeb numeric job ID.'),
+            status: z
+              .string()
+              .optional()
+              .describe('Listing status supplied by ReliefWeb, such as published or expired.'),
+            cities: z
+              .array(z.string())
+              .optional()
+              .describe('Duty stations when supplied. Recent postings often omit cities.'),
             title: z.string().describe('Job title.'),
             dateCreated: z.string().optional().describe('Date this job was indexed (ISO 8601).'),
             dateClosing: z.string().optional().describe('Application closing date (ISO 8601).'),
@@ -137,7 +163,12 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
           .string()
           .optional()
           .describe('Country codes as normalized: uppercased ISO3, comma-separated when several.'),
-        source: z.string().optional().describe('Source short name filter applied.'),
+        source: z
+          .string()
+          .optional()
+          .describe(
+            'Source short names when they select the same organizations, otherwise the original input.',
+          ),
         jobType: z
           .string()
           .optional()
@@ -157,6 +188,8 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
             'Theme names applied, in canonical ReliefWeb spelling and comma-separated when several (postings must carry every one).',
           ),
         experience: z.string().optional().describe('Experience level filter applied.'),
+        dateFrom: z.string().optional().describe('Earliest posting date applied, UTC.'),
+        dateTo: z.string().optional().describe('Latest posting date applied, UTC.'),
         sort: z.string().describe('Sort order the query used (resolved, including the default).'),
         preset: z
           .string()
@@ -181,6 +214,19 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       ),
   },
   errors: [
+    {
+      reason: 'invalid_date',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'A date bound contains impossible calendar or time components.',
+      recovery:
+        'Correct the named field using a valid calendar date or ISO 8601 datetime, then call again.',
+    },
+    {
+      reason: 'unknown_experience',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'An experience value does not name a whole level.',
+      recovery: `Choose a level from ${EXPERIENCE_LEVELS.join(', ')}. Separate alternatives with commas.`,
+    },
     {
       reason: 'unknown_job_type',
       code: JsonRpcErrorCode.InvalidParams,
@@ -212,7 +258,7 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
     {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'The ReliefWeb API was unreachable, timed out, or returned a server error.',
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
       recovery:
         'Wait a moment and retry. If the message names a configuration or quota problem — an unapproved appname, or the 1,000 calls/day limit — that must be resolved before any retry can succeed.',
     },
@@ -225,7 +271,7 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       'reliefweb_search_jobs',
       ctx,
     );
-    const input = { ...requestedInput, limit };
+    const input = { ...requestedInput, text: normalizePhrases(requestedInput.text), limit };
     ctx.log.info('reliefweb_search_jobs', {
       text: input.text,
       country: input.country,
@@ -235,6 +281,9 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
 
     const countryCodes = parseCountryCodes(input.country);
     const country = countryCodes?.join(',');
+    const invalidDate = (message: string) => ctx.fail('invalid_date', message);
+    const dateFrom = resolveBound(input.date_from, 'date_from', invalidDate);
+    const dateTo = resolveBound(input.date_to, 'date_to', invalidDate);
     const jobType = resolveVocabulary(input.job_type, JOB_TYPES, JOB_TYPE_MATCHING);
     if (jobType.unmatched.length > 0) {
       throw ctx.fail(
@@ -266,30 +315,43 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       );
     }
 
+    const { value: experience, unmatched } = resolveVocabulary(
+      input.experience,
+      EXPERIENCE_LEVELS,
+      EXPERIENCE_MATCHING,
+    );
+    if (unmatched.length)
+      throw ctx.fail('unknown_experience', `Unknown experience level "${unmatched.join(', ')}".`);
+
+    const bounds = { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}) };
     const appliedFilters = {
+      ...bounds,
       ...(input.text?.trim() ? { text: input.text } : {}),
       ...(country ? { country } : {}),
       ...(input.source?.trim() ? { source: input.source } : {}),
       ...(jobType.value ? { jobType: jobType.value } : {}),
       ...(careerCategory.value ? { careerCategory: careerCategory.value } : {}),
       ...(theme.value ? { theme: theme.value } : {}),
-      ...(input.experience?.trim() ? { experience: input.experience } : {}),
+      ...(experience ? { experience } : {}),
       sort: input.sort?.trim() || 'date.created:desc',
       preset: input.include_archived ? 'analysis' : 'latest',
       limit: input.limit,
       offset: input.offset,
     };
 
+    const notices: string[] = [];
     const result = await getReliefWebService()
       .searchJobs(
         {
+          ...resolveFacets(input.facets, 'reliefweb_search_jobs', ctx, notices),
+          ...bounds,
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
           ...(input.source?.trim() ? { source: input.source } : {}),
           ...(jobType.value ? { jobType: jobType.value } : {}),
           ...(careerCategory.value ? { careerCategory: careerCategory.value } : {}),
           ...(theme.value ? { theme: theme.value } : {}),
-          ...(input.experience?.trim() ? { experience: input.experience } : {}),
+          ...(experience ? { experience } : {}),
           ...(input.sort?.trim() ? { sort: input.sort } : {}),
           ...(input.include_archived != null ? { includeArchived: input.include_archived } : {}),
           limit: input.limit,
@@ -298,6 +360,7 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
         ctx,
       )
       .catch((err: unknown) => {
+        ctx.signal.throwIfAborted();
         if (isRejectedQueryError(err)) {
           throw ctx.fail('invalid_query', rejectedQueryMessage('jobs', err), undefined, {
             cause: err,
@@ -306,15 +369,17 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
         throw ctx.fail(
           'upstream_error',
           upstreamErrorMessage('ReliefWeb API error while searching jobs.', err),
-          undefined,
+          upstreamErrorData(err),
           { cause: err },
         );
       });
 
     ctx.enrich.total(result.totalCount);
+    if (result.sourceEcho) appliedFilters.source = result.sourceEcho;
+    if (result.sourceNotice) notices.push(result.sourceNotice);
 
     if (result.items.length === 0 && result.totalCount > 0) {
-      notice(
+      notices.push(
         pagedPastEndNotice({
           subject: 'jobs',
           offset: input.offset,
@@ -324,26 +389,39 @@ export const reliefwebSearchJobs = tool('reliefweb_search_jobs', {
       );
     } else if (result.items.length === 0) {
       const filters: string[] = [];
+      if (dateFrom) filters.push(`date_from=${dateFrom}`);
+      if (dateTo) filters.push(`date_to=${dateTo}`);
       if (input.text) filters.push(`text="${input.text}"`);
       if (country) filters.push(`country=${country}`);
-      if (input.source) filters.push(`source="${input.source}"`);
+      if (appliedFilters.source) filters.push(`source="${appliedFilters.source}"`);
       if (jobType.value) filters.push(`job_type="${jobType.value}"`);
       if (careerCategory.value) filters.push(`career_category="${careerCategory.value}"`);
       if (theme.value) filters.push(`theme="${theme.value}"`);
-      if (input.experience) filters.push(`experience="${input.experience}"`);
-      notice(
+      if (experience) filters.push(`experience="${experience}"`);
+      notices.push(
         `No jobs matched ${filters.length > 0 ? filters.join(', ') : 'the given filters'}. Try broader keywords, remove the country, job_type, career_category, or theme filter, or set include_archived=true to search expired postings as well.`,
       );
     }
 
-    return { items: result.items, appliedFilters };
+    if (notices.length > 0) notice(notices.join(' '));
+    return {
+      items: result.items,
+      appliedFilters,
+      ...(result.facets ? { facets: result.facets } : {}),
+    };
   },
 
   format: (result) => {
-    const lines: string[] = [renderAppliedFilters(result.appliedFilters)];
+    const lines: string[] = [
+      renderAppliedFilters(result.appliedFilters),
+      ...renderFacets(result.facets),
+    ];
     for (const item of result.items) {
       lines.push(`\n**${escapeMarkdownInline(item.title)}**`);
       lines.push(`**ID:** ${item.id}`);
+      if (item.status) lines.push(`**Status:** ${escapeMarkdownInline(item.status)}`);
+      if (item.cities?.length)
+        lines.push(`**Cities:** ${escapeMarkdownInline(item.cities.join(', '))}`);
       if (item.sources?.length)
         lines.push(`**Organization:** ${escapeMarkdownInline(item.sources.join(', '))}`);
       if (item.countries?.length)
@@ -381,6 +459,8 @@ function renderAppliedFilters(f: {
   careerCategory?: string | undefined;
   theme?: string | undefined;
   experience?: string | undefined;
+  dateFrom?: string | undefined;
+  dateTo?: string | undefined;
   sort: string;
   preset: string;
   limit: number;
@@ -393,6 +473,8 @@ function renderAppliedFilters(f: {
   if (f.jobType != null) parts.push(`jobType=${escapeMarkdownInline(f.jobType)}`);
   if (f.careerCategory != null)
     parts.push(`careerCategory="${escapeMarkdownInline(f.careerCategory)}"`);
+  if (f.dateFrom) parts.push(`dateFrom=${f.dateFrom}`);
+  if (f.dateTo) parts.push(`dateTo=${f.dateTo}`);
   if (f.theme != null) parts.push(`theme="${escapeMarkdownInline(f.theme)}"`);
   if (f.experience != null) parts.push(`experience="${escapeMarkdownInline(f.experience)}"`);
   parts.push(

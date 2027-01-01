@@ -60,7 +60,7 @@ it('requests term limits and a yearly histogram alongside the same report page',
   expect(body).toMatchObject({ limit: 1, filter: { field: 'disaster.id', value: 52324 } });
   expect(body.facets).toEqual([
     { field: 'source.shortname', limit: 10 },
-    { field: 'date.original', interval: 'year' },
+    { field: 'date.original', interval: 'year', sort: 'value:desc' },
   ]);
   expect(output).toMatchObject({
     totalCount: 722,
@@ -105,8 +105,8 @@ it('retains every notice past the end and slices monthly dates in upstream order
         facets: {
           'date.original': {
             data: [
-              { value: '2025-03', count: 155 },
               { value: '2025-04', count: 322 },
+              { value: '2025-03', count: 155 },
             ],
             more: false,
           },
@@ -117,13 +117,13 @@ it('retains every notice past the end and slices monthly dates in upstream order
     },
   );
   expect(body.facets).toEqual([
-    { field: 'date.original', interval: 'month' },
+    { field: 'date.original', interval: 'month', sort: 'value:desc' },
     { field: 'country.iso3', limit: 100 },
     { field: 'primary_country.iso3', limit: 100 },
   ]);
   expect(output).toMatchObject({
     facets: {
-      'date.original': { buckets: [{ value: '2025-03', count: 155 }], more: true },
+      'date.original': { buckets: [{ value: '2025-04', count: 322 }], more: true },
       'country.iso3': { buckets: [{ value: 'MMR', count: 713 }] },
       'primary_country.iso3': { buckets: [{ value: 'THA', count: 97 }] },
     },
@@ -138,8 +138,8 @@ it('retains every notice past the end and slices monthly dates in upstream order
     expect(output).toMatchObject({ notice: expect.stringContaining(message) });
     expect(text).toContain(message);
   }
-  for (const value of ['MMR', 'THA', 'more=true', '2025-03']) expect(text).toContain(value);
-  expect(text).not.toContain('2025-04');
+  for (const value of ['MMR', 'THA', 'more=true', '2025-04']) expect(text).toContain(value);
+  expect(text).not.toContain('2025-03');
 });
 
 it('distinguishes empty buckets and measured zero from unavailable data', async () => {

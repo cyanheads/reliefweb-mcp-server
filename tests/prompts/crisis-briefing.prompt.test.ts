@@ -172,6 +172,9 @@ describe('reliefwebCrisisBriefing', () => {
     expect(text).toContain('reliefweb_get_country');
     expect(text).toContain('reliefweb_get_disaster');
     expect(text).toContain('reliefweb_search_reports');
+    expect(text).not.toContain('for the overview');
+    expect(text).toContain('format="Situation Report"');
+    expect(text).toContain('glide=<GLIDE>');
   });
 
   it.each(['jobs', 'full'] as const)(

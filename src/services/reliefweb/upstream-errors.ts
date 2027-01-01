@@ -5,42 +5,82 @@
  * @module services/reliefweb/upstream-errors
  */
 
+import { STATUS_CODES } from 'node:http';
+import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { httpErrorFromResponse } from '@cyanheads/mcp-ts-core/utils';
 
-/**
- * ReliefWeb answers a malformed query with a precise 400 — the unrecognized sort field,
- * the invalid filter key, the rejected date format. `httpErrorFromResponse` classifies the
- * status correctly but emits a fixed `"ReliefWeb returned HTTP <status>."` message with no
- * override, and the tool error text path renders only `message` plus `data.recovery.hint`.
- * Anything left in `data` never reaches `content[]`, so the detail is folded into the
- * message here and mirrored onto `data.upstreamMessage` for the tool layer to quote.
- *
- * `error.data` is forwarded to the client — as `structuredContent.error.data` from a tool,
- * as the JSON-RPC error `data` from a resource read — so the returned error's `data` is an
- * allowlist: the caller's fields, `upstreamMessage`, and the two keys `withRetry` reads
- * (`retryAfter`, and `retryable: false` on a 501). ReliefWeb's raw response (`body` /
- * `responseBody`) stays off it, and so do the status fields the message already states.
- * The framework error, raw body included, rides `cause` for the log. The request URL is
- * never captured (`includeUrl` stays off): every ReliefWeb URL carries the operator's
- * `appname` in its query string.
- */
-export async function upstreamHttpError(
-  response: Response,
+const errorBody = z.object({ error: z.object({ message: z.string().trim().min(1) }) });
+
+/** Override the transient upstream_error hint for permanent failures. */
+export const nonRetryable = {
+  retryable: false,
+  recovery: {
+    hint: 'Do not retry automatically. Check ReliefWeb availability and the API response before retrying.',
+  },
+} as const;
+
+/** Carry only the retry fields the tool can act on. */
+export function upstreamErrorData(error: unknown) {
+  const { retryAfter, retryable } = error instanceof McpError ? (error.data ?? {}) : {};
+  return {
+    ...(typeof retryAfter === 'number' &&
+      Number.isFinite(retryAfter) &&
+      retryAfter >= 0 && { retryAfter }),
+    ...(retryable === false && nonRetryable),
+  };
+}
+
+/** Rebuild the status message without the URL, keeping the captured response on the logged cause. */
+export function upstreamHttpError(
+  error: McpError,
   data: Record<string, unknown>,
-): Promise<McpError> {
-  const error = await httpErrorFromResponse(response, { service: 'ReliefWeb', data });
-  const detail = parseReliefWebErrorMessage(error.data?.body);
-  const { retryAfter, retryable } = error.data ?? {};
+  appName: string,
+  code = error.code,
+): McpError {
+  const detail = parseReliefWebErrorMessage(error.data?.body, appName);
+  const status = error.data?.status;
+  const statusText = error.data?.statusText;
+  const label =
+    typeof status === 'number' && statusText && statusText === STATUS_CODES[status]
+      ? ` ${statusText}`
+      : '';
+  const message = `ReliefWeb returned HTTP ${status}${label}.`;
   return new McpError(
-    error.code,
-    detail ? `${error.message} ${detail}` : error.message,
-    {
-      ...(retryAfter !== undefined && { retryAfter }),
-      ...(retryable !== undefined && { retryable }),
-      ...data,
-      ...(detail && { upstreamMessage: detail }),
-    },
+    code,
+    detail ? `${message} ${detail}` : message,
+    { ...upstreamErrorData(error), ...data, ...(detail && { upstreamMessage: detail }) },
+    { cause: error },
+  );
+}
+
+/** Normalize once, after retry classification. Preserve HTTP codes for rejected queries and GET misses. */
+export function upstreamFailure(
+  error: unknown,
+  data: Record<string, unknown>,
+  appName: string,
+  operation: 'search' | 'lookup' | 'item',
+): McpError {
+  if (error instanceof McpError && error.data?.reason === 'upstream_error') return error;
+  if (error instanceof McpError && typeof error.data?.status === 'number') {
+    const missing = error.code === JsonRpcErrorCode.NotFound;
+    const rejected = isRejectedQueryError(error);
+    const preserve = (operation === 'item' && missing) || (operation === 'search' && rejected);
+    return upstreamHttpError(
+      error,
+      {
+        ...data,
+        reason: 'upstream_error',
+        ...(!preserve && (missing || rejected) && nonRetryable),
+      },
+      appName,
+      preserve ? error.code : JsonRpcErrorCode.ServiceUnavailable,
+    );
+  }
+  const timedOut = error instanceof McpError && error.code === JsonRpcErrorCode.Timeout;
+  return new McpError(
+    JsonRpcErrorCode.ServiceUnavailable,
+    timedOut ? 'ReliefWeb request timed out.' : 'Could not reach the ReliefWeb API.',
+    { ...data, reason: 'upstream_error' },
     { cause: error },
   );
 }
@@ -85,18 +125,29 @@ export function rejectedQueryMessage(subject: string, err: unknown): string {
  * in `data` is invisible to a client reading `content[]`.
  */
 export function upstreamErrorMessage(message: string, err: unknown): string {
+  if (err instanceof McpError && err.data?.reason === 'upstream_error') return err.message;
   const detail = upstreamDetail(err);
   return detail ? `${message} ${detail}` : message;
 }
 
 /** Extracts `error.message` from ReliefWeb's JSON error envelope, when the body carries one. */
-function parseReliefWebErrorMessage(body: unknown): string | undefined {
+function parseReliefWebErrorMessage(body: unknown, appName: string): string | undefined {
   if (typeof body !== 'string' || !body.trimStart().startsWith('{')) return;
   try {
-    const parsed = JSON.parse(body) as { error?: { message?: unknown } };
-    const message = parsed.error?.message;
-    return typeof message === 'string' && message.trim().length > 0 ? message.trim() : undefined;
-  } catch {
+    const parsed = errorBody.safeParse(JSON.parse(body));
+    if (!parsed.success) return;
+    const { message } = parsed.data.error;
+    if (message.includes(appName) || message.includes(encodeURIComponent(appName))) return;
+    if (message.includes('://') && message.includes('?')) return;
+    if (
+      /[<>\r\n@]|(?:appname|authorization|api[_-]?key|token|password)\s*[:=]|bearer\s/i.test(
+        message,
+      )
+    )
+      return;
+    return message;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return;
   }
 }

@@ -71,7 +71,8 @@ describe('reliefwebGetJob', () => {
 
     expect(result.kind).toBe('outline');
     expect(result.body).toBeUndefined();
-    expect(result.howToApply).toBeUndefined();
+    expect(result.howToApply).toBe(job.howToApply);
+    expect(textOf(reliefwebGetJob.format!(result))).toContain(job.howToApply);
 
     const names = result.sections?.map((s) => s.name);
     expect(names?.slice().sort()).toEqual(Object.keys(job).sort());

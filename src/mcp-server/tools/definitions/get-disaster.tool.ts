@@ -40,13 +40,14 @@ const SECTIONS_VS_ARCHIVE =
 
 /**
  * Every field the full arm can carry. Declared required here and made `.partial()` in
- * `output` so the outline arm — which carries none of them — is a valid response too.
+ * `output` so an outline can include only the whole sections that fit.
  */
 const DisasterFields = z.object({
   id: z.number().describe('ReliefWeb numeric disaster ID.'),
   name: z.string().describe('Disaster name.'),
   status: z.string().describe('Disaster status: alert, ongoing, past, or alert-archive.'),
   glide: z.string().describe('GLIDE number for cross-system correlation.'),
+  relatedGlides: z.array(z.string()).describe('Complete related GLIDE numbers.'),
   dateEvent: z.string().describe('Event date (ISO 8601), when available.'),
   dateCreated: z.string().describe('ReliefWeb index date (ISO 8601).'),
   primaryCountry: z.string().describe('Primary affected country.'),
@@ -68,7 +69,12 @@ const DisasterFields = z.object({
   profileOverview: z
     .string()
     .describe(
-      'Profile overview text from the ReliefWeb editorial team. Omitted when identical to description — profileOverviewSameAsDescription is then true.',
+      'Editorial overview. Omitted by default when it equals or starts the description. Request profileOverview in sections to read it as stored.',
+    ),
+  profileOverviewInDescription: z
+    .literal(true)
+    .describe(
+      'The description starts with the complete overview and continues with more text, typically a list of appeals, key content or useful links. Select profileOverview for the exact original.',
     ),
   profileOverviewSameAsDescription: z
     .literal(true)
@@ -128,7 +134,7 @@ const DisasterOutput = z.object({
 export const reliefwebGetDisaster = tool('reliefweb_get_disaster', {
   title: 'Get ReliefWeb Disaster',
   description:
-    "Fetch a disaster record by ReliefWeb numeric ID including description, affected countries, GLIDE number, profile overview, key content links, and active appeals or response plans. Use after reliefweb_search_disasters to retrieve full details. Each curated list also has an archive, which the record leaves out. Two alternative selectors, at most one per call: sections names parts of the record to return, archive pages one list's archived entries in place of the record. A profile overview identical to the description is returned once, as description, with profileOverviewSameAsDescription: true in place of profileOverview; naming profileOverview in sections still returns it as stored. Either text can run to tens of KB for major disasters. A record over the response budget comes back as a section outline naming every section and its byte size. Nothing is truncated on any path.",
+    "Fetch a disaster record by ReliefWeb numeric ID including description, affected countries, primary and related GLIDE numbers, profile overview, key content links, and active appeals or response plans. Use after reliefweb_search_disasters to retrieve full details. Each curated list also has an archive, which the record leaves out. Two alternative selectors, at most one per call: sections names parts of the record to return, archive pages one list's archived entries in place of the record. An overview identical to description (profileOverviewSameAsDescription) or at its start (profileOverviewInDescription) appears only in description by default. Select profileOverview to read it as stored. An oversized record includes the smallest whole sections that fit and an index of all section names and byte sizes.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { disaster_id: 'id' },
   input: z.object({
@@ -149,6 +155,14 @@ export const reliefwebGetDisaster = tool('reliefweb_get_disaster', {
       .describe('Requested and applied archive limits when the page size was clamped.'),
   },
   errors: [
+    {
+      reason: 'upstream_error',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
+      recovery:
+        'Wait and retry after the indicated delay. If ReliefWeb reports an unapproved appname or exhausted quota, resolve that first.',
+      thrownBy: 'service',
+    },
     {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,
@@ -198,24 +212,18 @@ export const reliefwebGetDisaster = tool('reliefweb_get_disaster', {
       };
     }
 
-    const disaster = await getReliefWebService().getDisaster(input.id, ctx);
+    const disaster = await getReliefWebService().getDisaster(
+      input.id,
+      ctx,
+      input.sections?.length ? 'selection' : 'default',
+    );
     if (!disaster) {
       throw ctx.fail(
         'not_found',
         `No disaster found with ID ${input.id}. Verify the ID from reliefweb_search_disasters.`,
       );
     }
-    /**
-     * The service drops an overview identical to description and flags it, and the budget
-     * check runs on that record. A selection reads the overview as stored, so restore it
-     * first: selection rejects a name the record lacks. The flag stays, so every name an
-     * outline listed still resolves.
-     */
-    const record =
-      input.sections?.length && disaster.profileOverviewSameAsDescription && disaster.description
-        ? { ...disaster, profileOverview: disaster.description }
-        : disaster;
-    return documentOrOutline(record, input.sections, DISASTER_IDENTITY);
+    return documentOrOutline(disaster, input.sections, DISASTER_IDENTITY);
   },
 
   format: (result) => [
@@ -236,6 +244,8 @@ function renderDisaster(result: z.infer<typeof DisasterOutput>) {
   lines.push(`**Mode:** ${result.kind}`);
   if (result.status) lines.push(`**Status:** ${escapeMarkdownInline(result.status)}`);
   if (result.glide) lines.push(`**GLIDE:** ${escapeMarkdownInline(result.glide)}`);
+  if (result.relatedGlides?.length)
+    lines.push(`**Related GLIDEs:** ${escapeMarkdownInline(result.relatedGlides.join(', '))}`);
   if (result.primaryType)
     lines.push(`**Primary type:** ${escapeMarkdownInline(result.primaryType)}`);
   if (result.types?.length)
@@ -255,6 +265,8 @@ function renderDisaster(result: z.infer<typeof DisasterOutput>) {
   if (result.profileOverview) lines.push(`\n## Overview\n\n${result.profileOverview}`);
   if (result.profileOverviewSameAsDescription)
     lines.push('\n**Profile overview:** same as description');
+  if (result.profileOverviewInDescription)
+    lines.push('\n**Profile overview:** included at the start of the description');
   lines.push(...curatedLinkLines(result));
   return [{ type: 'text' as const, text: lines.join('\n') }];
 }

@@ -9,10 +9,12 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
+import { normalizePhrases } from '@/mcp-server/tools/search-input.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
 import {
   isRejectedQueryError,
   rejectedQueryMessage,
+  upstreamErrorData,
   upstreamErrorMessage,
 } from '@/services/reliefweb/upstream-errors.js';
 
@@ -100,7 +102,7 @@ export const reliefwebListCountries = tool('reliefweb_list_countries', {
     {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'The ReliefWeb API was unreachable, timed out, or returned a server error.',
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
       recovery:
         'Wait a moment and retry. If the message names a configuration or quota problem — an unapproved appname, or the 1,000 calls/day limit — that must be resolved before any retry can succeed.',
     },
@@ -113,7 +115,7 @@ export const reliefwebListCountries = tool('reliefweb_list_countries', {
       'reliefweb_list_countries',
       ctx,
     );
-    const input = { ...requestedInput, limit };
+    const input = { ...requestedInput, text: normalizePhrases(requestedInput.text), limit };
     const text = input.text?.trim();
     ctx.log.info('reliefweb_list_countries', {
       text,
@@ -131,6 +133,7 @@ export const reliefwebListCountries = tool('reliefweb_list_countries', {
         ctx,
       )
       .catch((err: unknown) => {
+        ctx.signal.throwIfAborted();
         if (isRejectedQueryError(err)) {
           throw ctx.fail('invalid_query', rejectedQueryMessage('countries', err), undefined, {
             cause: err,
@@ -139,7 +142,7 @@ export const reliefwebListCountries = tool('reliefweb_list_countries', {
         throw ctx.fail(
           'upstream_error',
           upstreamErrorMessage('ReliefWeb API error while listing countries.', err),
-          undefined,
+          upstreamErrorData(err),
           { cause: err },
         );
       });

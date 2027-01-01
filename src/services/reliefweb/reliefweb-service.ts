@@ -1,19 +1,22 @@
 /**
- * @fileoverview ReliefWeb API v2 service — POST query builder, retry, field selection,
- * normalization helpers for all content types. Non-OK responses are classified and
- * carry ReliefWeb's own error text (see `upstream-errors.ts`).
+ * @fileoverview ReliefWeb API v2 query construction, field selection and normalization.
  * @module services/reliefweb/reliefweb-service
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
-import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
-import { withRetry } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '@/config/server-config.js';
-import { type FacetQuery, normalizeFacets } from './report-facets.js';
+import {
+  getReliefWeb,
+  postReliefWeb,
+  postReliefWebDetail,
+  reliefWebDeadlineMs,
+} from './reliefweb-request.js';
+import { reportFile } from './report-files.js';
+import { type FacetRequest, type Facets, facetQuery, normalizeFacets } from './search-facets.js';
+import { SourceDirectory, type SourceMetadata } from './source-directory.js';
 import type {
-  ContentType,
   CountryArchive,
   CountryDetail,
   CountrySummary,
@@ -29,11 +32,9 @@ import type {
   LinkedDisaster,
   ProfileArchiveEntry,
   ProfileArchiveList,
-  RawApiResponse,
   RawCountryFields,
   RawDisasterFields,
   RawJobFields,
-  RawRecord,
   RawReportFields,
   RawSourceFields,
   RawTrainingFields,
@@ -45,10 +46,7 @@ import type {
   TrainingSummary,
 } from './types.js';
 import { TRAINING_DEFAULT_SORT } from './types.js';
-import { upstreamHttpError } from './upstream-errors.js';
 import { DISASTER_TYPES } from './vocabularies.js';
-
-const BASE_URL = 'https://api.reliefweb.int/v2';
 
 // Field selections for list views — trim payload to avoid burning context.
 const REPORT_LIST_FIELDS = [
@@ -68,6 +66,7 @@ const REPORT_LIST_FIELDS = [
   'theme.name',
   'language.code',
   'url_alias',
+  'origin',
   'file.url',
   'headline.summary',
 ];
@@ -77,6 +76,7 @@ const DISASTER_LIST_FIELDS = [
   'name',
   'status',
   'glide',
+  'related_glide',
   'date.event',
   'date.created',
   'primary_country.name',
@@ -89,6 +89,8 @@ const DISASTER_LIST_FIELDS = [
 ];
 
 const JOB_LIST_FIELDS = [
+  'city.name',
+  'status',
   'id',
   'title',
   'date.created',
@@ -104,6 +106,8 @@ const JOB_LIST_FIELDS = [
 ];
 
 const TRAINING_LIST_FIELDS = [
+  'city.name',
+  'status',
   'cost',
   'training_language.code',
   'id',
@@ -121,117 +125,23 @@ const TRAINING_LIST_FIELDS = [
   'url_alias',
 ];
 
-const SOURCE_LIST_FIELDS = ['id', 'name', 'shortname', 'type.name', 'url', 'homepage'];
+const SOURCE_LIST_FIELDS = ['id', 'name', 'shortname', 'status', 'type.name', 'url', 'homepage'];
+
+// The related_glide list can contain fragments of editorial notes alongside identifiers.
+const completeGlide = /^[a-z]{2}-\d{4}-\d{6}-[a-z]{3}$/i;
+
+interface SearchPage<T> {
+  facets?: Facets;
+  items: T[];
+  totalCount: number;
+}
 
 export class ReliefWebService {
-  // Config and storage reserved for future use (caching, rate limiting).
-  // Currently only getServerConfig() is needed for the appname.
+  private readonly directory = new SourceDirectory();
+
   constructor(_appConfig: AppConfig, _storage: StorageService) {
     // Eagerly validate the appname at construction time so errors surface in setup().
     getServerConfig();
-  }
-
-  // ─── Internal fetch ──────────────────────────────────────────────────────────
-
-  private post<T>(
-    contentType: ContentType,
-    query: ReliefWebQuery,
-    ctx: Context,
-  ): Promise<RawApiResponse<T>> {
-    const appName = getServerConfig().appName;
-    const url = `${BASE_URL}/${contentType}?appname=${encodeURIComponent(appName)}`;
-
-    return withRetry(
-      async () => {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(query),
-          signal: ctx.signal,
-        });
-
-        if (!response.ok) {
-          throw await upstreamHttpError(response, { contentType });
-        }
-
-        const text = await response.text();
-        if (/^\s*<(!DOCTYPE\s+html|html[\s>])/i.test(text)) {
-          throw serviceUnavailable('ReliefWeb returned HTML — likely rate-limited or blocked.', {
-            contentType,
-          });
-        }
-
-        return JSON.parse(text) as RawApiResponse<T>;
-      },
-      {
-        operation: `reliefweb.${contentType}.post`,
-        context: ctx as unknown as import('@cyanheads/mcp-ts-core/utils').RequestContext,
-        baseDelayMs: 1_000,
-        signal: ctx.signal,
-      },
-    );
-  }
-
-  private get<T>(
-    contentType: ContentType,
-    id: number,
-    profile: 'full' | 'list' | 'minimal',
-    ctx: Context,
-  ): Promise<RawRecord<T> | null> {
-    const appName = getServerConfig().appName;
-    const url = `${BASE_URL}/${contentType}/${id}?appname=${encodeURIComponent(appName)}&profile=${profile}${contentType === 'disasters' ? '&preset=analysis' : ''}`;
-
-    return withRetry(
-      async () => {
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: ctx.signal,
-        });
-
-        if (response.status === 404) return null;
-
-        if (!response.ok) {
-          throw await upstreamHttpError(response, { contentType, id });
-        }
-
-        const text = await response.text();
-        if (/^\s*<(!DOCTYPE\s+html|html[\s>])/i.test(text)) {
-          throw serviceUnavailable('ReliefWeb returned HTML — likely rate-limited or blocked.', {
-            contentType,
-            id,
-          });
-        }
-
-        const parsed = JSON.parse(text) as { data?: RawRecord<T>[] };
-        return parsed.data?.[0] ?? null;
-      },
-      {
-        operation: `reliefweb.${contentType}.get`,
-        context: ctx as unknown as import('@cyanheads/mcp-ts-core/utils').RequestContext,
-        baseDelayMs: 1_000,
-        signal: ctx.signal,
-      },
-    );
-  }
-
-  /**
-   * Fetches one record by ID through the search endpoint instead of `GET /{type}/{id}`.
-   * The item endpoint answers 404 for an expired job or a concluded training — exactly the
-   * records `include_archived` makes searchable — while an id-filtered search under
-   * `preset: 'analysis'` reaches the current and the archived halves alike.
-   */
-  private async getByIdQuery<T>(
-    contentType: ContentType,
-    id: number,
-    ctx: Context,
-  ): Promise<RawRecord<T> | null> {
-    const result = await this.post<T>(
-      contentType,
-      { filter: { field: 'id', value: id }, profile: 'full', preset: 'analysis', limit: 1 },
-      ctx,
-    );
-    return result.data?.[0] ?? null;
   }
 
   // ─── Filter builder helpers ──────────────────────────────────────────────────
@@ -297,7 +207,7 @@ export class ReliefWebService {
 
   async searchReports(
     params: {
-      facets?: (FacetQuery & { limit: number })[];
+      facets?: FacetRequest[];
       text?: string;
       /** ISO3 codes, uppercase; several match content tagged with every one. */
       country?: string[];
@@ -315,11 +225,7 @@ export class ReliefWebService {
       offset?: number;
     },
     ctx: Context,
-  ): Promise<{
-    items: ReportSummary[];
-    totalCount: number;
-    facets?: ReturnType<typeof normalizeFacets>;
-  }> {
+  ): Promise<SourceMetadata & SearchPage<ReportSummary>> {
     ctx.log.debug('searchReports', { params });
 
     const conditions: FilterCondition[] = [];
@@ -335,7 +241,10 @@ export class ReliefWebService {
     if (params.theme)
       conditions.push(this.makeListFilter('theme.name.exact', params.theme.split(','), 'AND'));
     if (params.language) conditions.push({ field: 'language.code', value: params.language });
-    if (params.source) conditions.push({ field: 'source.shortname', value: params.source });
+    const deadlineMs = reliefWebDeadlineMs();
+    const source = params.source
+      ? await this.directory.apply(params.source, conditions, ctx, deadlineMs)
+      : undefined;
     if (params.dateFrom || params.dateTo) {
       conditions.push(this.makeDateFilter('date.original', params.dateFrom, params.dateTo));
     }
@@ -343,13 +252,7 @@ export class ReliefWebService {
     const filter = this.mergeFilters(conditions, params.rawFilter);
     const query: ReliefWebQuery = {
       fields: { include: REPORT_LIST_FIELDS },
-      ...(params.facets
-        ? {
-            facets: params.facets.map((f) =>
-              f.field === 'date.original' ? { field: f.field, interval: f.interval } : f,
-            ),
-          }
-        : {}),
+      ...facetQuery(params.facets),
       ...(filter ? { filter } : {}),
       sort: [params.sort ?? 'date.original:desc'],
       /**
@@ -364,17 +267,18 @@ export class ReliefWebService {
     };
     if (params.text) query.query = { value: params.text, operator: 'AND' };
 
-    const result = await this.post<RawReportFields>('reports', query, ctx);
+    const result = await postReliefWeb('reports', query, ctx, deadlineMs);
     return {
-      items: (result.data ?? []).map((r) => normalizeReportSummary(r.fields, r.id)),
+      ...source,
+      items: result.data.map((r) => normalizeReportSummary(r.fields, r.id)),
       ...(params.facets ? { facets: normalizeFacets(result.embedded?.facets, params.facets) } : {}),
       totalCount: result.totalCount,
     };
   }
 
-  async getReport(id: number, ctx: Context): Promise<ReportDetail | null> {
+  async getReport(id: number, ctx: Context, deadlineMs?: number): Promise<ReportDetail | null> {
     ctx.log.debug('getReport', { id });
-    const record = await this.get<RawReportFields>('reports', id, 'full', ctx);
+    const record = await getReliefWeb('reports', id, 'full', ctx, deadlineMs);
     if (!record) return null;
     return normalizeReportDetail(record.fields, record.id);
   }
@@ -383,6 +287,9 @@ export class ReliefWebService {
 
   async searchDisasters(
     params: {
+      facets?: FacetRequest[];
+      eventFrom?: string;
+      eventTo?: string;
       text?: string;
       /** ISO3 codes, uppercase; several match content tagged with every one. */
       country?: string[];
@@ -397,7 +304,7 @@ export class ReliefWebService {
       offset?: number;
     },
     ctx: Context,
-  ): Promise<{ items: DisasterSummary[]; totalCount: number }> {
+  ): Promise<SearchPage<DisasterSummary>> {
     ctx.log.debug('searchDisasters', { params });
 
     const conditions: FilterCondition[] = [];
@@ -417,14 +324,29 @@ export class ReliefWebService {
         value: values.length === 1 ? (values[0] as string) : values,
       });
     }
-    if (params.glide) conditions.push({ field: 'glide', value: params.glide });
+    if (params.glide) {
+      const primary = { field: 'glide', value: params.glide };
+      const glide = params.glide.trim();
+      conditions.push(
+        completeGlide.test(glide)
+          ? {
+              operator: 'OR',
+              conditions: [primary, { field: 'related_glide.exact', value: glide.toUpperCase() }],
+            }
+          : primary,
+      );
+    }
     if (params.dateFrom || params.dateTo) {
       conditions.push(this.makeDateFilter('date.created', params.dateFrom, params.dateTo));
     }
 
+    if (params.eventFrom || params.eventTo)
+      conditions.push(this.makeDateFilter('date.event', params.eventFrom, params.eventTo));
+
     const filter = this.buildAndFilter(conditions);
     const query: ReliefWebQuery = {
       fields: { include: DISASTER_LIST_FIELDS },
+      ...facetQuery(params.facets),
       ...(filter ? { filter } : {}),
       sort: [params.sort ?? 'date.created:desc'],
       preset: params.includeArchived ? 'analysis' : 'latest',
@@ -433,18 +355,23 @@ export class ReliefWebService {
     };
     if (params.text) query.query = { value: params.text, operator: 'AND' };
 
-    const result = await this.post<RawDisasterFields>('disasters', query, ctx);
+    const result = await postReliefWeb('disasters', query, ctx);
     return {
-      items: (result.data ?? []).map((r) => normalizeDisasterSummary(r.fields, r.id)),
+      items: result.data.map((r) => normalizeDisasterSummary(r.fields, r.id)),
+      ...(params.facets ? { facets: normalizeFacets(result.embedded?.facets, params.facets) } : {}),
       totalCount: result.totalCount,
     };
   }
 
-  async getDisaster(id: number, ctx: Context): Promise<DisasterDetail | null> {
+  async getDisaster(
+    id: number,
+    ctx: Context,
+    mode: 'default' | 'selection' = 'default',
+  ): Promise<DisasterDetail | null> {
     ctx.log.debug('getDisaster', { id });
-    const record = await this.get<RawDisasterFields>('disasters', id, 'full', ctx);
+    const record = await getReliefWeb('disasters', id, 'full', ctx);
     if (!record) return null;
-    return normalizeDisasterDetail(record.fields, record.id);
+    return normalizeDisasterDetail(record.fields, record.id, mode);
   }
 
   /** The archived half of one curated profile list on a disaster. See `getCountryArchive`. */
@@ -454,7 +381,7 @@ export class ReliefWebService {
     ctx: Context,
   ): Promise<DisasterArchive | null> {
     ctx.log.debug('getDisasterArchive', { id, list });
-    const record = await this.get<RawDisasterFields>('disasters', id, 'full', ctx);
+    const record = await getReliefWeb('disasters', id, 'full', ctx);
     if (!record) return null;
     return {
       ...normalizeDisasterSummary(record.fields, record.id),
@@ -464,18 +391,13 @@ export class ReliefWebService {
 
   // ─── Countries ───────────────────────────────────────────────────────────────
 
-  private async fetchCountryRecord(
-    iso3: string,
-    ctx: Context,
-  ): Promise<RawRecord<RawCountryFields> | null> {
-    const query: ReliefWebQuery = {
-      // The exact field, lower-cased as stored: the analyzed `iso3` drops ARE and AND as stopwords.
-      filter: { field: 'iso3.exact', value: iso3.toLowerCase() },
-      profile: 'full',
-      limit: 1,
-    };
-    const result = await this.post<RawCountryFields>('countries', query, ctx);
-    return result.data?.[0] ?? null;
+  private fetchCountryRecord(iso3: string, ctx: Context) {
+    // The analyzed ISO3 field drops ARE and AND as stopwords.
+    return postReliefWebDetail(
+      'countries',
+      { field: 'iso3.exact', value: iso3.toLowerCase() },
+      ctx,
+    );
   }
 
   async getCountry(iso3: string, ctx: Context): Promise<CountryDetail | null> {
@@ -528,9 +450,9 @@ export class ReliefWebService {
       query.query = { value: params.text, operator: 'AND', fields: ['name', 'shortname'] };
     }
 
-    const result = await this.post<RawCountryFields>('countries', query, ctx);
+    const result = await postReliefWeb('countries', query, ctx);
     return {
-      items: (result.data ?? []).map((r) => normalizeCountrySummary(r.fields, r.id)),
+      items: result.data.map((r) => normalizeCountrySummary(r.fields, r.id)),
       totalCount: result.totalCount,
     };
   }
@@ -539,6 +461,9 @@ export class ReliefWebService {
 
   async searchJobs(
     params: {
+      facets?: FacetRequest[];
+      dateFrom?: string;
+      dateTo?: string;
       text?: string;
       /** ISO3 codes, uppercase; several match content tagged with every one. */
       country?: string[];
@@ -556,12 +481,15 @@ export class ReliefWebService {
       offset?: number;
     },
     ctx: Context,
-  ): Promise<{ items: JobSummary[]; totalCount: number }> {
+  ): Promise<SourceMetadata & SearchPage<JobSummary>> {
     ctx.log.debug('searchJobs', { params });
 
     const conditions: FilterCondition[] = [];
     if (params.country) conditions.push(this.countryFilter(params.country));
-    if (params.source) conditions.push({ field: 'source.shortname', value: params.source });
+    const deadlineMs = reliefWebDeadlineMs();
+    const source = params.source
+      ? await this.directory.apply(params.source, conditions, ctx, deadlineMs)
+      : undefined;
     if (params.careerCategory)
       conditions.push(
         this.makeListFilter(
@@ -575,11 +503,18 @@ export class ReliefWebService {
     // Each type's words are its own, so the analyzed field already matches whole types.
     if (params.jobType)
       conditions.push(this.makeListFilter('type.name', params.jobType.split(','), 'OR'));
-    if (params.experience) conditions.push({ field: 'experience.name', value: params.experience });
+    if (params.experience)
+      conditions.push(
+        this.makeListFilter('experience.name.exact', params.experience.split(','), 'OR'),
+      );
+
+    if (params.dateFrom || params.dateTo)
+      conditions.push(this.makeDateFilter('date.created', params.dateFrom, params.dateTo));
 
     const filter = this.buildAndFilter(conditions);
     const query: ReliefWebQuery = {
       fields: { include: JOB_LIST_FIELDS },
+      ...facetQuery(params.facets),
       ...(filter ? { filter } : {}),
       sort: [params.sort ?? 'date.created:desc'],
       /**
@@ -592,16 +527,18 @@ export class ReliefWebService {
     };
     if (params.text) query.query = { value: params.text, operator: 'AND' };
 
-    const result = await this.post<RawJobFields>('jobs', query, ctx);
+    const result = await postReliefWeb('jobs', query, ctx, deadlineMs);
     return {
-      items: (result.data ?? []).map((r) => normalizeJobSummary(r.fields, r.id)),
+      ...source,
+      items: result.data.map((r) => normalizeJobSummary(r.fields, r.id)),
+      ...(params.facets ? { facets: normalizeFacets(result.embedded?.facets, params.facets) } : {}),
       totalCount: result.totalCount,
     };
   }
 
   async getJob(id: number, ctx: Context): Promise<JobDetail | null> {
     ctx.log.debug('getJob', { id });
-    const record = await this.getByIdQuery<RawJobFields>('jobs', id, ctx);
+    const record = await postReliefWebDetail('jobs', { field: 'id', value: id }, ctx);
     if (!record) return null;
     return normalizeJobDetail(record.fields, record.id);
   }
@@ -610,6 +547,7 @@ export class ReliefWebService {
 
   async searchTraining(
     params: {
+      facets?: FacetRequest[];
       cost?: string;
       trainingLanguage?: string;
       text?: string;
@@ -633,7 +571,7 @@ export class ReliefWebService {
       offset?: number;
     },
     ctx: Context,
-  ): Promise<{ items: TrainingSummary[]; totalCount: number }> {
+  ): Promise<SourceMetadata & SearchPage<TrainingSummary>> {
     ctx.log.debug('searchTraining', { params });
 
     const conditions: FilterCondition[] = [];
@@ -641,7 +579,10 @@ export class ReliefWebService {
     if (params.trainingLanguage)
       conditions.push({ field: 'training_language.code', value: params.trainingLanguage });
     if (params.country) conditions.push(this.countryFilter(params.country));
-    if (params.source) conditions.push({ field: 'source.shortname', value: params.source });
+    const deadlineMs = reliefWebDeadlineMs();
+    const source = params.source
+      ? await this.directory.apply(params.source, conditions, ctx, deadlineMs)
+      : undefined;
     if (params.format) conditions.push({ field: 'format.name', value: params.format });
     if (params.careerCategory)
       conditions.push(
@@ -672,6 +613,7 @@ export class ReliefWebService {
     const filter = this.buildAndFilter(conditions);
     const query: ReliefWebQuery = {
       fields: { include: TRAINING_LIST_FIELDS },
+      ...facetQuery(params.facets),
       ...(filter ? { filter } : {}),
       sort: params.sort ? [params.sort] : [...TRAINING_DEFAULT_SORT],
       /** `latest` serves the current listings; the concluded ones live behind `analysis`. */
@@ -681,16 +623,18 @@ export class ReliefWebService {
     };
     if (params.text) query.query = { value: params.text, operator: 'AND' };
 
-    const result = await this.post<RawTrainingFields>('training', query, ctx);
+    const result = await postReliefWeb('training', query, ctx, deadlineMs);
     return {
-      items: (result.data ?? []).map((r) => normalizeTrainingSummary(r.fields, r.id)),
+      ...source,
+      items: result.data.map((r) => normalizeTrainingSummary(r.fields, r.id)),
+      ...(params.facets ? { facets: normalizeFacets(result.embedded?.facets, params.facets) } : {}),
       totalCount: result.totalCount,
     };
   }
 
   async getTraining(id: number, ctx: Context): Promise<TrainingDetail | null> {
     ctx.log.debug('getTraining', { id });
-    const record = await this.getByIdQuery<RawTrainingFields>('training', id, ctx);
+    const record = await postReliefWebDetail('training', { field: 'id', value: id }, ctx);
     if (!record) return null;
     return normalizeTrainingDetail(record.fields, record.id);
   }
@@ -698,7 +642,13 @@ export class ReliefWebService {
   // ─── Sources ─────────────────────────────────────────────────────────────────
 
   async listSources(
-    params: { text?: string; type?: string; limit?: number; offset?: number },
+    params: {
+      text?: string;
+      type?: string;
+      includeArchived?: boolean;
+      limit?: number;
+      offset?: number;
+    },
     ctx: Context,
   ): Promise<{ items: SourceSummary[]; totalCount: number }> {
     ctx.log.debug('listSources', { params });
@@ -711,7 +661,7 @@ export class ReliefWebService {
       fields: { include: SOURCE_LIST_FIELDS },
       ...(filter ? { filter } : {}),
       sort: ['name:asc'],
-      preset: 'minimal',
+      preset: params.includeArchived ? 'analysis' : 'minimal',
       limit: params.limit ?? 10,
       offset: params.offset ?? 0,
     };
@@ -719,9 +669,9 @@ export class ReliefWebService {
       query.query = { value: params.text, operator: 'AND', fields: ['name', 'shortname'] };
     }
 
-    const result = await this.post<RawSourceFields>('sources', query, ctx);
+    const result = await postReliefWeb('sources', query, ctx);
     return {
-      items: (result.data ?? []).map((r) => normalizeSourceSummary(r.fields, r.id)),
+      items: result.data.map((r) => normalizeSourceSummary(r.fields, r.id)),
       totalCount: result.totalCount,
     };
   }
@@ -744,8 +694,8 @@ export function getReliefWebService(): ReliefWebService {
 
 // ─── Normalization helpers ────────────────────────────────────────────────────
 
-type LinkEntry = { title?: string; url?: string };
-type LinkWithDate = LinkEntry & { date?: string };
+type LinkEntry = { title?: string | undefined; url?: string | undefined };
+type LinkWithDate = LinkEntry & { date?: string | undefined };
 
 /**
  * Curated entries link to a report through its node URL, sometimes still carrying the
@@ -791,7 +741,7 @@ function normalizeDatedLinks(items: LinkWithDate[] | undefined): DatedCuratedLin
  * Uppercased ISO3 codes of a country list, or none when no entry carries one. ReliefWeb sends
  * them lowercase; every country input and every code this server returns is uppercase.
  */
-function iso3Codes(countries: Array<{ iso3?: string }> | undefined): string[] | undefined {
+function iso3Codes(countries: RawReportFields['country']): string[] | undefined {
   const codes = countries?.flatMap((c) => (c.iso3 ? [c.iso3.toUpperCase()] : []));
   return codes?.length ? codes : undefined;
 }
@@ -829,7 +779,7 @@ function profileArchiveEntries(
 }
 
 function normalizeReportSummary(f: RawReportFields, id: number): ReportSummary {
-  const r: ReportSummary = { id: f.id ?? id, title: f.title ?? '(untitled)' };
+  const r: ReportSummary = { id, title: f.title ?? '(untitled)' };
   if (f.date?.original) r.dateOriginal = f.date.original;
   if (f.date?.created) r.dateCreated = f.date.created;
   if (f.primary_country?.name) r.primaryCountry = f.primary_country.name;
@@ -839,27 +789,30 @@ function normalizeReportSummary(f: RawReportFields, id: number): ReportSummary {
   if (countryIso3s) r.countryIso3s = countryIso3s;
   const disasters = linkedDisasters(f.disaster);
   if (disasters) r.disasters = disasters;
-  if (f.source?.length)
-    r.sources = f.source.map((s) => s.shortname ?? s.name ?? '').filter(Boolean);
-  if (f.format?.length) r.formats = f.format.map((x) => x.name ?? '').filter(Boolean);
-  if (f.theme?.length) r.themes = f.theme.map((x) => x.name ?? '').filter(Boolean);
-  if (f.language?.length) r.languages = f.language.map((x) => x.code ?? '').filter(Boolean);
+  if (f.source) r.sources = f.source;
+  if (f.format) r.formats = f.format;
+  if (f.theme) r.themes = f.theme;
+  if (f.language) r.languages = f.language;
   if (f.url_alias) r.urlAlias = f.url_alias;
-  if (f.file?.length) r.fileUrls = f.file.map((x) => x.url ?? '').filter(Boolean);
+  if (f.origin) r.originUrl = f.origin;
+  if (f.file?.length) r.fileUrls = f.file.flatMap((x) => (x?.url ? [x.url] : []));
   if (f.headline?.summary) r.headlineSummary = f.headline.summary;
   return r;
 }
 
 function normalizeReportDetail(f: RawReportFields, id: number): ReportDetail {
-  const summary = normalizeReportSummary(f, id);
-  if (f.body) return { ...summary, body: f.body };
+  const summary: ReportDetail = normalizeReportSummary(f, id);
+  if (f.file?.length) summary.files = f.file.map(reportFile);
+  if (f.body) summary.body = f.body;
   return summary;
 }
 
 function normalizeDisasterSummary(f: RawDisasterFields, id: number): DisasterSummary {
-  const r: DisasterSummary = { id: f.id ?? id, name: f.name ?? '(unnamed)' };
+  const r: DisasterSummary = { id, name: f.name ?? '(unnamed)' };
   if (f.status) r.status = f.status;
   if (f.glide) r.glide = f.glide;
+  const related = f.related_glide?.filter((value) => completeGlide.test(value));
+  if (related?.length) r.relatedGlides = related;
   if (f.date?.event) r.dateEvent = f.date.event;
   if (f.date?.created) r.dateCreated = f.date.created;
   if (f.primary_country?.name) r.primaryCountry = f.primary_country.name;
@@ -867,24 +820,30 @@ function normalizeDisasterSummary(f: RawDisasterFields, id: number): DisasterSum
   if (f.country?.length) r.countries = f.country.map((c) => c.name ?? '').filter(Boolean);
   const countryIso3s = iso3Codes(f.country);
   if (countryIso3s) r.countryIso3s = countryIso3s;
-  if (f.type?.length) r.types = f.type.map((t) => t.name ?? '').filter(Boolean);
+  if (f.type) r.types = f.type;
   if (f.primary_type?.name) r.primaryType = f.primary_type.name;
   if (f.url_alias) r.urlAlias = f.url_alias;
   return r;
 }
 
-function normalizeDisasterDetail(f: RawDisasterFields, id: number): DisasterDetail {
+function normalizeDisasterDetail(
+  f: RawDisasterFields,
+  id: number,
+  mode: 'default' | 'selection',
+): DisasterDetail {
   const r: DisasterDetail = { ...normalizeDisasterSummary(f, id) };
   if (f.description) r.description = f.description;
   /**
-   * Most disasters store the overview as a byte-identical copy of the description; the rest
-   * store it as a prefix the description extends with legacy link lists. A copy is flagged
-   * rather than repeated, so it costs neither response bytes nor outline budget. A prefix is
-   * kept whole: the record carries no offset to split the description at.
+   * Selection needs the stored text and the flags: a heading in the narrative is
+   * not a reliable split point, and every key an outline lists must be selectable.
    */
   const overview = f.profile?.overview;
-  if (overview && overview === f.description) r.profileOverviewSameAsDescription = true;
-  else if (overview) r.profileOverview = overview;
+  if (overview) {
+    const repeats = f.description?.startsWith(overview);
+    if (overview === f.description) r.profileOverviewSameAsDescription = true;
+    else if (repeats) r.profileOverviewInDescription = true;
+    if (!repeats || mode === 'selection') r.profileOverview = overview;
+  }
   // Active set only — drop the archive half (see normalizeCountryDetail for the rationale).
   const kc = normalizeLinks(f.profile?.key_content?.active);
   if (kc) r.keyContent = kc;
@@ -896,7 +855,7 @@ function normalizeDisasterDetail(f: RawDisasterFields, id: number): DisasterDeta
 }
 
 function normalizeCountrySummary(f: RawCountryFields, id: number): CountrySummary {
-  const r: CountrySummary = { id: f.id ?? id, name: f.name ?? '(unnamed)' };
+  const r: CountrySummary = { id, name: f.name ?? '(unnamed)' };
   if (f.iso3) r.iso3 = f.iso3.toUpperCase();
   if (f.status) r.status = f.status;
   if (f.url_alias) r.urlAlias = f.url_alias;
@@ -920,28 +879,31 @@ function normalizeCountryDetail(f: RawCountryFields, id: number): CountryDetail 
   return r;
 }
 
+function listingMetadata(fields: RawJobFields | RawTrainingFields) {
+  return {
+    ...(fields.status && { status: fields.status }),
+    ...(fields.city && { cities: fields.city }),
+  };
+}
+
 function normalizeJobSummary(f: RawJobFields, id: number): JobSummary {
-  const r: JobSummary = { id: f.id ?? id, title: f.title ?? '(untitled)' };
+  const r: JobSummary = { ...listingMetadata(f), id, title: f.title ?? '(untitled)' };
   if (f.date?.created) r.dateCreated = f.date.created;
   if (f.date?.closing) r.dateClosing = f.date.closing;
-  if (f.source?.length)
-    r.sources = f.source.map((s) => s.shortname ?? s.name ?? '').filter(Boolean);
+  if (f.source) r.sources = f.source;
   if (f.country?.length) r.countries = f.country.map((c) => c.name ?? '').filter(Boolean);
   const countryIso3s = iso3Codes(f.country);
   if (countryIso3s) r.countryIso3s = countryIso3s;
-  if (f.theme?.length) r.themes = f.theme.map((t) => t.name ?? '').filter(Boolean);
-  if (f.type?.length) r.types = f.type.map((t) => t.name ?? '').filter(Boolean);
-  if (f.career_categories?.length)
-    r.careerCategories = f.career_categories.map((c) => c.name ?? '').filter(Boolean);
-  if (f.experience?.length)
-    r.experienceLevels = f.experience.map((e) => e.name ?? '').filter(Boolean);
+  if (f.theme) r.themes = f.theme;
+  if (f.type) r.types = f.type;
+  if (f.career_categories) r.careerCategories = f.career_categories;
+  if (f.experience) r.experienceLevels = f.experience;
   if (f.url_alias) r.urlAlias = f.url_alias;
   return r;
 }
 
 function normalizeJobDetail(f: RawJobFields, id: number): JobDetail {
   const r: JobDetail = { ...normalizeJobSummary(f, id) };
-  if (f.status) r.status = f.status;
   if (f.date?.changed) r.dateChanged = f.date.changed;
   if (f.body) r.body = f.body;
   if (f.how_to_apply) r.howToApply = f.how_to_apply;
@@ -950,34 +912,32 @@ function normalizeJobDetail(f: RawJobFields, id: number): JobDetail {
 }
 
 function normalizeTrainingSummary(f: RawTrainingFields, id: number): TrainingSummary {
-  const r: TrainingSummary = { id: f.id ?? id, title: f.title ?? '(untitled)' };
+  const r: TrainingSummary = {
+    ...listingMetadata(f),
+    id,
+    title: f.title ?? '(untitled)',
+  };
   if (f.cost) r.cost = f.cost;
-  if (f.training_language?.length) {
-    r.trainingLanguages = f.training_language.map((l) => l.code ?? '').filter(Boolean);
-  }
+  if (f.training_language) r.trainingLanguages = f.training_language;
   if (f.date?.start) r.dateStart = f.date.start;
   if (f.date?.end) r.dateEnd = f.date.end;
   if (f.date?.registration) r.dateRegistration = f.date.registration;
-  if (f.source?.length)
-    r.sources = f.source.map((s) => s.shortname ?? s.name ?? '').filter(Boolean);
+  if (f.source) r.sources = f.source;
   if (f.country?.length) r.countries = f.country.map((c) => c.name ?? '').filter(Boolean);
   const countryIso3s = iso3Codes(f.country);
   if (countryIso3s) r.countryIso3s = countryIso3s;
-  if (f.theme?.length) r.themes = f.theme.map((t) => t.name ?? '').filter(Boolean);
-  if (f.format?.length) r.formats = f.format.map((x) => x.name ?? '').filter(Boolean);
-  if (f.language?.length) r.languages = f.language.map((l) => l.code ?? '').filter(Boolean);
-  if (f.career_categories?.length)
-    r.careerCategories = f.career_categories.map((c) => c.name ?? '').filter(Boolean);
+  if (f.theme) r.themes = f.theme;
+  if (f.format) r.formats = f.format;
+  if (f.language) r.languages = f.language;
+  if (f.career_categories) r.careerCategories = f.career_categories;
   if (f.url_alias) r.urlAlias = f.url_alias;
   return r;
 }
 
 function normalizeTrainingDetail(f: RawTrainingFields, id: number): TrainingDetail {
   const r: TrainingDetail = { ...normalizeTrainingSummary(f, id) };
-  if (f.status) r.status = f.status;
   if (f.date?.created) r.dateCreated = f.date.created;
-  if (f.city?.length) r.cities = f.city.map((c) => c.name ?? '').filter(Boolean);
-  if (f.type?.length) r.types = f.type.map((t) => t.name ?? '').filter(Boolean);
+  if (f.type) r.types = f.type;
   if (f.body) r.body = f.body;
   if (f.how_to_register) r.howToRegister = f.how_to_register;
   if (f.event_url) r.eventUrl = f.event_url;
@@ -987,9 +947,10 @@ function normalizeTrainingDetail(f: RawTrainingFields, id: number): TrainingDeta
 }
 
 function normalizeSourceSummary(f: RawSourceFields, id: number): SourceSummary {
-  const r: SourceSummary = { id: f.id ?? id, name: f.name ?? '(unnamed)' };
+  const r: SourceSummary = { id, name: f.name ?? '(unnamed)' };
+  if (f.status) r.status = f.status;
   if (f.shortname) r.shortname = f.shortname;
-  if (f.type?.name) r.types = [f.type.name];
+  if (f.type) r.types = f.type;
   if (f.url) r.url = f.url;
   if (f.homepage) r.homepage = f.homepage;
   return r;

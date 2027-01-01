@@ -163,6 +163,8 @@ describe('reliefwebGetCountry', () => {
 
     expect(result.kind).toBe('outline');
     expect(result.profileOverview).toBeUndefined();
+    expect(result).toMatchObject({ id: 10001, iso3: 'SYR', keyContent: country.keyContent });
+    expect(textOf(reliefwebGetCountry.format!(result))).toContain('Syria Response');
 
     const names = result.sections?.map((s) => s.name);
     expect(names?.slice().sort()).toEqual(Object.keys(country).sort());

@@ -11,9 +11,14 @@ import {
   CAREER_CATEGORIES,
   CAREER_CATEGORY_MATCHING,
   DISASTER_STATUSES,
+  EXPERIENCE_LEVELS,
+  EXPERIENCE_MATCHING,
   JOB_TYPE_MATCHING,
   JOB_TYPES,
+  LANGUAGE_MATCHING,
+  LANGUAGES,
   REPORT_FORMATS,
+  resolveDisasterType,
   resolveVocabulary,
   THEME_MATCHING,
   THEMES,
@@ -119,10 +124,18 @@ describe('resolveVocabulary', () => {
   });
 
   it('drops empty tokens left by stray commas', () => {
+    expect(resolveVocabulary('WASH,', THEMES, THEME_MATCHING)).toEqual({
+      value: 'Water Sanitation Hygiene',
+      unmatched: [],
+    });
     expect(resolveVocabulary('past,,', DISASTER_STATUSES, { multiValue: true })).toEqual({
       value: 'past',
       unmatched: [],
     });
+  });
+
+  it.each([',', ' , , '])('rejects %s as an empty list', (value) => {
+    expect(resolveVocabulary(value, THEMES, THEME_MATCHING)).toEqual({ unmatched: [value.trim()] });
   });
 });
 
@@ -143,6 +156,66 @@ describe('unknownValueMessage', () => {
 });
 
 describe('vocabularies', () => {
+  it.each([
+    ['English', 'en'],
+    ['French', 'fr'],
+    ['Spanish', 'es'],
+    ['Arabic', 'ar'],
+    ['Russian', 'ru'],
+    ['Other', 'ot'],
+  ])('resolves %s and its code', (name, code) => {
+    for (const token of [name, code])
+      expect(resolveVocabulary(token.toUpperCase(), LANGUAGES, LANGUAGE_MATCHING)).toEqual({
+        value: code,
+        unmatched: [],
+      });
+  });
+  it.each([
+    ['0-2', '0-2 years'],
+    ['3–4 years', '3-4 years'],
+    ['5 — 9 Years', '5-9 years'],
+    ['10+', '10+ years'],
+    ['0', '0-2 years'],
+    ['1 year', '0-2 years'],
+    ['2 years', '0-2 years'],
+    ['3', '3-4 years'],
+    ['4', '3-4 years'],
+    ['5 years', '5-9 years'],
+    ['7', '5-9 years'],
+    ['9', '5-9 years'],
+    ['10', '10+ years'],
+    ['10 years', '10+ years'],
+    ['12 years', '10+ years'],
+    ['n / a', 'N/A'],
+    ['N-A', 'N/A'],
+    ['N A', 'N/A'],
+    ['n/a', 'N/A'],
+  ])('resolves %s as a whole experience range', (value, level) => {
+    expect(resolveVocabulary(value, EXPERIENCE_LEVELS, EXPERIENCE_MATCHING)).toEqual({
+      value: level,
+      unmatched: [],
+    });
+  });
+  it.each(['years', '1 0+', '0.2', 'N/A years', '-10', '0/2', '10-', '5+', '02', 'senior'])(
+    'rejects unsupported level %s',
+    (value) => {
+      expect(resolveVocabulary(value, EXPERIENCE_LEVELS, EXPERIENCE_MATCHING)).toEqual({
+        unmatched: [value],
+      });
+    },
+  );
+  it.each(['Flood Hurricane', 'Flood,Volcanos', 'Fire and Earthquakes', 'and OR', 'Floods'])(
+    'rejects unsupported disaster words in %s',
+    (value) => {
+      expect(resolveDisasterType(value)).toEqual({ unmatched: [value] });
+    },
+  );
+  it('keeps a recognized pair with analyzer stopwords', () => {
+    const value =
+      'Flood Earthquake a an and are as at be but by for if in into is it no not of on or such that the their then there these they this to was will with';
+    expect(resolveDisasterType(value)).toEqual({ value, unmatched: [] });
+    expect(resolveDisasterType('Landslide')).toEqual({ value: 'Land Slide', unmatched: [] });
+  });
   it('resolves training costs without changing listing-language semantics', () => {
     expect(TRAINING_COSTS).toEqual(['free', 'fee-based']);
     expect(resolveVocabulary(' Fee Based ', TRAINING_COSTS)).toEqual({

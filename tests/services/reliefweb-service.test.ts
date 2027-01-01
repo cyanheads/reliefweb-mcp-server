@@ -11,29 +11,12 @@ import { ReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Build a minimal fetch Response-like object. */
 function makeOkResponse(body: unknown): Response {
-  const text = JSON.stringify(body);
-  return {
-    ok: true,
-    status: 200,
-    text: async () => text,
-  } as Response;
+  return Response.json(body);
 }
 
-/**
- * Non-OK Response stand-in. Beyond `makeOkResponse`'s fields, the error path also reads
- * `statusText`, `url`, and the `retry-after` header.
- */
 function makeErrorResponse(status: number, body: string, statusText = ''): Response {
-  return {
-    ok: false,
-    status,
-    statusText,
-    url: 'https://api.reliefweb.int/v2/reports',
-    text: async () => body,
-    headers: { get: () => null },
-  } as unknown as Response;
+  return new Response(body, { status, statusText });
 }
 
 function makeService(): ReliefWebService {
@@ -210,7 +193,8 @@ describe('domain request regressions', () => {
   it.each([0, 2000])(
     'keeps training pagination caller-controlled at offset %s with new filters',
     async (offset) => {
-      vi.mocked(fetch).mockResolvedValueOnce(makeOkResponse({ data: [], totalCount: 1000 }));
+      const data = offset === 0 ? [{ id: 1, fields: { title: 'Course' } }] : [];
+      vi.mocked(fetch).mockResolvedValueOnce(makeOkResponse({ data, totalCount: 1 }));
       const result = await makeService().searchTraining(
         { cost: 'fee-based', trainingLanguage: 'fr', limit: 1000, offset },
         createMockContext(),
@@ -225,7 +209,10 @@ describe('domain request regressions', () => {
           { field: 'training_language.code', value: 'fr' },
         ],
       });
-      expect(result).toEqual({ items: [], totalCount: 1000 });
+      expect(result).toEqual({
+        items: offset === 0 ? [{ id: 1, title: 'Course' }] : [],
+        totalCount: 1,
+      });
     },
   );
 });
@@ -295,7 +282,7 @@ describe('ReliefWebService.getReport — GET array envelope', () => {
   });
 
   it('returns null on HTTP 404', async () => {
-    vi.mocked(globalThis.fetch).mockResolvedValue({ ok: false, status: 404 } as Response);
+    vi.mocked(globalThis.fetch).mockResolvedValue(makeErrorResponse(404, ''));
 
     const ctx = createMockContext();
     const service = makeService();
@@ -661,10 +648,16 @@ describe('ReliefWebService.getDisaster — description and profile overview', ()
       expected: { description: 'Same text.', profileOverviewSameAsDescription: true },
     },
     {
-      shape: 'an overview the description extends is kept',
+      shape: 'an overview extended by the description is flagged as a prefix',
       description: `Text.${linkTail}`,
       overview: 'Text.',
-      expected: { description: `Text.${linkTail}`, profileOverview: 'Text.' },
+      expected: { description: `Text.${linkTail}`, profileOverviewInDescription: true },
+    },
+    {
+      shape: 'a partial overlap is kept',
+      description: 'Text. Newer report.',
+      overview: 'Text. Earlier report.',
+      expected: { description: 'Text. Newer report.', profileOverview: 'Text. Earlier report.' },
     },
     {
       shape: 'an overview differing only in whitespace is kept',
@@ -736,6 +729,7 @@ describe('ReliefWebService.listSources — type field normalization', () => {
             id: 1111,
             name: 'Médecins Sans Frontières',
             shortname: 'MSF',
+            status: 'inactive',
             type: { name: 'Non-governmental Organization' },
             url: 'https://reliefweb.int/organization/msf',
             homepage: 'https://www.msf.org',
@@ -756,6 +750,7 @@ describe('ReliefWebService.listSources — type field normalization', () => {
 
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.types).toEqual(['Non-governmental Organization']);
+    expect(result.items[0]?.status).toBe('inactive');
   });
 
   it('leaves types undefined when type field is absent', async () => {
@@ -1100,14 +1095,17 @@ describe('ReliefWebService — upstream error classification', () => {
     });
   });
 
-  it('a GET 400 gets the same treatment as the POST path', async () => {
+  it('a GET 400 cannot be a caller query error', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue(makeErrorResponse(400, rejectedSortBody));
 
     const err = await makeService()
       .getReport(1, createMockContext())
       .catch((e: unknown) => e);
 
-    expect((err as McpError).code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(err).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'upstream_error', retryable: false },
+    });
     expect((err as McpError).message).toContain("Unrecognized sort field 'bogus.field'");
   });
 
@@ -1131,14 +1129,11 @@ describe('ReliefWebService — upstream error classification', () => {
     ['GET', (s: ReliefWebService) => s.getReport(1, createMockContext())],
   ])('the %s error path keeps the request URL and its appname off error.data', async (_, call) => {
     vi.stubEnv('RELIEFWEB_APP_NAME', 'secret-operator-appname');
-    vi.mocked(globalThis.fetch).mockResolvedValue({
-      ok: false,
-      status: 400,
-      statusText: 'Bad Request',
-      url: 'https://api.reliefweb.int/v2/reports?appname=secret-operator-appname',
-      text: async () => rejectedSortBody,
-      headers: { get: () => null },
-    } as unknown as Response);
+    const response = makeErrorResponse(400, rejectedSortBody, 'Bad Request');
+    Object.defineProperty(response, 'url', {
+      value: 'https://api.reliefweb.int/v2/reports?appname=secret-operator-appname',
+    });
+    vi.mocked(globalThis.fetch).mockResolvedValue(response);
 
     const err = (await call(makeService()).catch((e: unknown) => e)) as McpError;
 
@@ -1310,7 +1305,7 @@ describe('ReliefWebService.getJob / getTraining — archived-reachable detail fe
   });
 
   it('returns null when the ID matches nothing, so the tool can raise not_found', async () => {
-    vi.mocked(globalThis.fetch).mockResolvedValue(makeOkResponse(emptyPage));
+    vi.mocked(globalThis.fetch).mockImplementation(async () => makeOkResponse(emptyPage));
 
     const ctx = createMockContext();
     await expect(makeService().getJob(99999999, ctx)).resolves.toBeNull();

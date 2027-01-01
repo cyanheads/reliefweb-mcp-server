@@ -135,7 +135,8 @@ describe('reliefwebGetTraining', () => {
 
     expect(result.kind).toBe('outline');
     expect(result.body).toBeUndefined();
-    expect(result.howToRegister).toBeUndefined();
+    expect(result.howToRegister).toBe(training.howToRegister);
+    expect(textOf(reliefwebGetTraining.format!(result))).toContain(training.howToRegister);
 
     const names = result.sections?.map((s) => s.name);
     expect(names?.slice().sort()).toEqual(Object.keys(training).sort());

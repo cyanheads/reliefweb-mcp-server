@@ -72,6 +72,17 @@ describe('reliefwebGetReport', () => {
 
     expect(result.kind).toBe('outline');
     expect(result.body).toBeUndefined();
+    expect(result).toMatchObject({
+      id: 1234567,
+      title: 'Syria Flash Update',
+      headlineSummary: 'Situation deteriorating.',
+    });
+    expect(result.outlineNotice).toContain('body (30002 bytes)');
+    expect(result.outlineNotice).not.toContain('headlineSummary');
+    const text = textOf(reliefwebGetReport.format!(result));
+    expect(text).toContain('Syria Flash Update');
+    expect(text).toContain('Situation deteriorating.');
+    expect(text.match(/\*\*Mode:\*\* outline/g)).toHaveLength(1);
 
     const names = result.sections?.map((s) => s.name);
     expect(names?.slice().sort()).toEqual(Object.keys(report).sort());

@@ -83,7 +83,10 @@ describe('ReliefWeb 503 on a single-record fetch', () => {
 
   /** The resource handler factory forwards the thrown `data` as the JSON-RPC error `data`, adding only `requestId`. */
   it('reliefweb://reports/{id} throws an error whose data carries no raw response or URL', async () => {
-    const ctx = createMockContext({ uri: new URL('reliefweb://reports/1') });
+    const ctx = createMockContext({
+      errors: reportResource.errors,
+      uri: new URL('reliefweb://reports/1'),
+    });
     const pending = Promise.resolve(reportResource.handler({ id: '1' }, ctx)).catch(
       (e: unknown) => e,
     );

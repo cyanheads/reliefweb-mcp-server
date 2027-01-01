@@ -97,7 +97,11 @@ export function resolveDateBound(
     }
   }
   const parsed = new Date(OFFSET_SUFFIX_PATTERN.test(trimmed) ? trimmed : `${trimmed}Z`);
-  if (Number.isNaN(parsed.getTime())) throw new InvalidDateBoundError(trimmed);
+  // An offset or 24:00 can move a four-digit local year outside ReliefWeb's UTC format.
+  const utcYear = parsed.getUTCFullYear();
+  if (!Number.isFinite(utcYear) || utcYear < 0 || utcYear > 9999) {
+    throw new InvalidDateBoundError(trimmed);
+  }
   return utcOffsetForm(parsed);
 }
 

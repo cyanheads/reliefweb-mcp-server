@@ -31,7 +31,7 @@ export const ARCHIVE_DEFAULT_LIMIT = 25;
 export const PROFILE_KIND = z
   .enum(['full', 'outline', 'archive'])
   .describe(
-    "full when the record — or the sections asked for — is returned in whole; outline when the record exceeded the response budget and only its section index is returned; archive when the call asked for a page of one curated list's archived entries, which is returned in place of the record.",
+    "full for a whole record or selection. outline includes the section index and the smallest whole sections that fit. archive returns a page of one curated list's archived entries in place of the record.",
   );
 
 const ARCHIVE_LIST = z.enum(PROFILE_ARCHIVE_LISTS);

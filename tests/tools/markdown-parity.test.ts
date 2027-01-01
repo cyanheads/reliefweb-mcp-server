@@ -119,6 +119,7 @@ const record = {
   primaryCountryIso3: value,
   primaryType: value,
   glide: value,
+  relatedGlides: [value],
   headlineSummary: value,
   countries: [value],
   countryIso3s: [value],
@@ -186,6 +187,7 @@ describe('plain text and URL CommonMark parity', () => {
         ...record,
         kind: 'full',
         items: [record],
+        facets: { 'country.iso3': { buckets: [{ value, count: 1 }] } },
         appliedFilters,
       });
       const rendered = parsed(markdown);

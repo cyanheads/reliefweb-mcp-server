@@ -32,6 +32,12 @@ describe('lastPageOffset', () => {
 });
 
 describe('pagedPastEndNotice', () => {
+  it('uses the singular for one match and points to the first page', () => {
+    const notice = pagedPastEndNotice({ subject: 'sources', offset: 1, totalCount: 1, limit: 1 });
+    expect(notice).toContain('1 record matched');
+    expect(notice).toContain('last page starts at offset 0');
+  });
+
   it('names the supplied offset, the match count, and the reachable offset', () => {
     expect(
       pagedPastEndNotice({ subject: 'reports', offset: 99999, totalCount: 1779, limit: 2 }),

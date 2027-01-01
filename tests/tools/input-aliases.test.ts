@@ -26,7 +26,7 @@ beforeEach(() => {
   initReliefWebService(config, createInMemoryStorage());
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, options) =>
     Response.json(
-      options?.method === 'POST' && JSON.parse(String(options.body)).query
+      options?.method === 'POST' && JSON.parse(String(options.body)).profile !== 'full'
         ? { totalCount: 0, data: [] }
         : { data: [{ id: 1234, fields: { name: 'Flood', title: 'Field report' } }] },
     ),
@@ -40,6 +40,7 @@ afterEach(() => {
 });
 
 const cases = [
+  { tool: reliefwebSearchDisasters, alias: 'type', target: 'disaster_type', value: 'Earthquake' },
   ...[
     reliefwebSearchDisasters,
     reliefwebSearchJobs,
@@ -53,6 +54,23 @@ const cases = [
   { tool: reliefwebGetJob, alias: 'job_id', target: 'id', value: '1234' },
   { tool: reliefwebGetTraining, alias: 'training_id', target: 'id', value: '1234' },
 ];
+
+it.each(['Earthquake', 'Cyclone'])(
+  'keeps the disaster_type request for %s',
+  async (disaster_type) => {
+    const result = await runToolContract(reliefwebSearchDisasters, {
+      text: 'water',
+      disaster_type,
+    });
+    expect(result.structuredContent).toMatchObject({
+      appliedFilters: { disasterType: disaster_type, text: 'water' },
+    });
+    expect(JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body))).toMatchObject({
+      query: { value: 'water' },
+      filter: { value: disaster_type },
+    });
+  },
+);
 
 describe.each(cases)('$tool.name', ({ tool, alias, target, value }) => {
   const extra = target === 'text' ? { limit: 1 } : {};
@@ -69,6 +87,8 @@ describe.each(cases)('$tool.name', ({ tool, alias, target, value }) => {
         query: { value: 'earthquake' },
         limit: 1,
       });
+    } else if (target === 'disaster_type') {
+      expect(JSON.parse(String(options?.body)).filter).toEqual({ field: 'type.name.exact', value });
     } else {
       if (options?.method === 'POST') {
         expect(JSON.parse(String(options.body))).toMatchObject({
@@ -105,4 +125,22 @@ describe.each(cases)('$tool.name', ({ tool, alias, target, value }) => {
     expect(error.data?.recovery?.hint).toContain(`${alias} is an alias of ${target}`);
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it('applies disaster type vocabulary validation to the alias before fetching', async () => {
+  const error = await contractError(reliefwebSearchDisasters, { type: 'Hurricane' });
+  expect(error.data?.reason).toBe('unknown_disaster_type');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(['Earthquake', 'Cyclone'])('combines type=%s and query', async (type) => {
+  const canonical = await runToolContract(reliefwebSearchDisasters, {
+    text: 'water',
+    disaster_type: type,
+  });
+  const args: Record<string, unknown> = { query: 'water', type };
+  const alias = await runToolContract(reliefwebSearchDisasters, args);
+  expect(alias.structuredContent).toEqual(canonical.structuredContent);
+  expect(alias.content).toEqual(canonical.content);
+  expect(vi.mocked(fetch).mock.calls[1]?.[1]?.body).toBe(vi.mocked(fetch).mock.calls[0]?.[1]?.body);
 });

@@ -23,7 +23,7 @@ const JOB_IDENTITY = ['id', 'title', 'urlAlias'];
 
 /**
  * Every field the full arm can carry. Declared required here and made `.partial()` in
- * `output` so the outline arm — which carries none of them — is a valid response too.
+ * `output` so an outline can include only the whole sections that fit.
  */
 const JobFields = z.object({
   id: z.number().describe('ReliefWeb numeric job ID.'),
@@ -36,6 +36,9 @@ const JobFields = z.object({
   dateChanged: z.string().describe('Date this posting was last modified (ISO 8601).'),
   sources: z.array(z.string()).describe('Hiring organizations (short names).'),
   countries: z.array(z.string()).describe('Countries tagged on this job.'),
+  cities: z
+    .array(z.string())
+    .describe('Duty stations when supplied. Recent postings often omit cities.'),
   countryIso3s: z
     .array(z.string())
     .describe(
@@ -65,7 +68,7 @@ const JobOutput = z.object({
 export const reliefwebGetJob = tool('reliefweb_get_job', {
   title: 'Get ReliefWeb Job',
   description:
-    'Fetch a job posting by ReliefWeb numeric ID with the full vacancy description, application instructions, dates, hiring organization, and location and taxonomy metadata. Use after reliefweb_search_jobs, which returns summaries without the description or application instructions. Reaches expired postings as well as open ones. A record over the response budget comes back as a section outline naming every section and its byte size; re-call with sections to pull only the ones needed. Nothing is truncated on either path.',
+    'Fetch a job posting by ReliefWeb numeric ID with the full vacancy description, application instructions, dates, hiring organization, and location and taxonomy metadata. Use after reliefweb_search_jobs, which returns summaries without the description or application instructions. Reaches expired postings as well as open ones. An oversized record includes the smallest whole sections that fit and an index of all section names and byte sizes. Request omitted sections in full with sections.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   inputAliases: { job_id: 'id' },
   input: z.object({
@@ -78,6 +81,14 @@ export const reliefwebGetJob = tool('reliefweb_get_job', {
   }),
   output: JobOutput,
   errors: [
+    {
+      reason: 'upstream_error',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
+      recovery:
+        'Wait and retry after the indicated delay. If ReliefWeb reports an unapproved appname or exhausted quota, resolve that first.',
+      thrownBy: 'service',
+    },
     {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,
@@ -112,6 +123,8 @@ function renderJob(result: z.infer<typeof JobOutput>) {
   lines.push(`**ID:** ${result.id}`);
   lines.push(`**Mode:** ${result.kind}`);
   if (result.status) lines.push(`**Status:** ${escapeMarkdownInline(result.status)}`);
+  if (result.cities?.length)
+    lines.push(`**Cities:** ${escapeMarkdownInline(result.cities.join(', '))}`);
   if (result.sources?.length)
     lines.push(`**Organization:** ${escapeMarkdownInline(result.sources.join(', '))}`);
   if (result.countries?.length)

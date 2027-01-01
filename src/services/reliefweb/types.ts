@@ -4,165 +4,161 @@
  * @module services/reliefweb/types
  */
 
-import type { FacetQuery } from './report-facets.js';
+import { z } from '@cyanheads/mcp-ts-core';
+import type { FacetQuery } from './search-facets.js';
 
-// ─── Raw API response envelopes ───────────────────────────────────────────────
+/** The API sends the outer ID as a decimal string and fields.id as a number. */
+export const recordId = z.union([
+  z.int().positive(),
+  z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .transform(Number)
+    .pipe(z.int().positive()),
+]);
 
-export interface RawApiResponse<T> {
-  /** Total number of records in this response page. */
-  count: number;
-  /** Result records. */
-  data?: RawRecord<T>[];
-  /** Parsed separately for report searches requesting counts. */
-  embedded?: { facets?: unknown };
-  /** Link to the next page of results, if any. */
-  next?: string;
-  /** Self-link for the request. */
-  self: string;
-  /** HTTP status code returned by the API. */
-  status: number;
-  /** Time taken for the API to process the request. */
-  time: number;
-  /** Total number of records matching the query (before pagination). */
-  totalCount: number;
+/** A named field can be absent without invalidating the rest of the record. */
+const text = z.string().optional().catch(undefined);
+const label = z
+  .unknown()
+  .transform((value) => {
+    const single = Array.isArray(value) && value.length === 1 ? value[0] : value;
+    return typeof single === 'string' && single.trim() ? single : undefined;
+  })
+  .optional();
+
+function list<T>(item: z.ZodType<T>) {
+  return z
+    .unknown()
+    .transform((value) => {
+      const result: T[] = [];
+      for (const member of Array.isArray(value) ? value : [value]) {
+        const parsed = item.safeParse(member);
+        if (parsed.success) result.push(parsed.data);
+      }
+      return result.length ? result : undefined;
+    })
+    .optional();
 }
 
-export interface RawRecord<T> {
-  /** The record's field data. */
-  fields: T;
-  /** URL of this record. */
-  href?: string;
-  /** Numeric ReliefWeb record ID. */
-  id: number;
-  /** Content type / API entity type (e.g. "reports", "disasters"). */
-  type?: string;
-}
+const named = z.object({ name: label });
+const nonblank = z.string().refine((value) => value.trim().length > 0);
+const names = list(z.union([named.transform((item) => item.name).pipe(nonblank), nonblank]));
+const countries = z.object({ name: label, iso3: label });
+const languages = list(
+  z.union([z.object({ code: nonblank }).transform((item) => item.code), nonblank]),
+);
+const links = list(z.object({ title: text, url: text, date: text }));
+const group = z.object({ active: links, archive: links }).optional().catch(undefined);
+const profile = z
+  .object({
+    overview: text,
+    key_content: group,
+    appeals_response_plans: group,
+    useful_links: group,
+  })
+  .optional()
+  .catch(undefined);
+const identity = { id: recordId.nullish(), status: label, url_alias: text };
+const geography = {
+  country: list(z.union([countries, nonblank.transform((name) => ({ name, iso3: undefined }))])),
+  primary_country: countries.optional().catch(undefined),
+};
+const publication = {
+  ...identity,
+  ...geography,
+  title: text,
+  body: text,
+  theme: names,
+  source: list(
+    z.union([
+      z
+        .object({ name: label, shortname: label })
+        .transform((item) => item.shortname ?? item.name)
+        .pipe(nonblank),
+      nonblank,
+    ]),
+  ),
+};
+const listing = { ...publication, career_categories: names, city: names, type: names, url: text };
+const file = z.object({
+  filename: text,
+  description: text,
+  url: text,
+  mimetype: text,
+  pagecount: z.number().optional().catch(undefined),
+  filesize: z.union([z.number(), z.string()]).optional().catch(undefined),
+});
 
-// ─── Raw field shapes (from API — all optional, upstream is sparse) ────────────
+/** Parse only fields the service consumes. Failed file slots retain their one-based position. */
+export const rawFields = {
+  reports: z.object({
+    ...publication,
+    date: z.object({ original: text, created: text }).optional().catch(undefined),
+    disaster: list(
+      z.object({ id: recordId.optional().catch(undefined), name: label, glide: label }),
+    ),
+    file: z
+      .preprocess(
+        (value) => (Array.isArray(value) ? value : typeof value === 'object' ? [value] : []),
+        z.array(file.nullable().catch(null)),
+      )
+      .nullish(),
+    format: names,
+    headline: z.object({ summary: text }).optional().catch(undefined),
+    language: languages,
+    origin: text,
+  }),
+  disasters: z.object({
+    ...identity,
+    ...geography,
+    profile,
+    name: text,
+    description: text,
+    glide: label,
+    related_glide: list(z.string()),
+    type: names,
+    primary_type: named.optional().catch(undefined),
+    date: z.object({ created: text, event: text }).optional().catch(undefined),
+  }),
+  countries: z.object({ ...identity, profile, name: text, iso3: label }),
+  jobs: z.object({
+    ...listing,
+    experience: names,
+    how_to_apply: text,
+    date: z.object({ created: text, closing: text, changed: text }).optional().catch(undefined),
+  }),
+  training: z.object({
+    ...listing,
+    cost: label,
+    event_url: text,
+    fee_information: text,
+    format: names,
+    how_to_register: text,
+    language: languages,
+    training_language: languages,
+    date: z
+      .object({ start: text, end: text, registration: text, created: text })
+      .optional()
+      .catch(undefined),
+  }),
+  sources: z.object({
+    ...identity,
+    name: text,
+    shortname: text,
+    homepage: text,
+    url: text,
+    type: names,
+  }),
+};
 
-export interface RawReportFields {
-  body?: string;
-  country?: Array<{ name?: string; iso3?: string }>;
-  date?: { original?: string; created?: string };
-  disaster?: Array<{ id?: number; name?: string; glide?: string; status?: string }>;
-  file?: Array<{ url?: string; filename?: string; mimetype?: string }>;
-  format?: Array<{ name?: string }>;
-  headline?: { summary?: string };
-  id?: number;
-  language?: Array<{ code?: string; name?: string }>;
-  primary_country?: { name?: string; iso3?: string };
-  source?: Array<{ shortname?: string; name?: string }>;
-  theme?: Array<{ name?: string }>;
-  title?: string;
-  url_alias?: string;
-}
-
-export interface RawDisasterFields {
-  country?: Array<{ name?: string; iso3?: string }>;
-  date?: { created?: string; event?: string };
-  description?: string;
-  glide?: string;
-  id?: number;
-  name?: string;
-  primary_country?: { name?: string; iso3?: string };
-  primary_type?: { name?: string };
-  profile?: {
-    overview?: string;
-    key_content?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; cover?: string }>;
-      archive?: Array<{ title?: string; url?: string; cover?: string }>;
-    };
-    appeals_response_plans?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; date?: string }>;
-      archive?: Array<{ title?: string; url?: string; date?: string }>;
-    };
-    useful_links?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; cover?: string }>;
-      archive?: Array<{ title?: string; url?: string; cover?: string }>;
-    };
-  };
-  status?: string;
-  type?: Array<{ name?: string }>;
-  url_alias?: string;
-}
-
-export interface RawCountryFields {
-  id?: number;
-  iso3?: string;
-  name?: string;
-  profile?: {
-    overview?: string;
-    key_content?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; cover?: string }>;
-      archive?: Array<{ title?: string; url?: string; cover?: string }>;
-    };
-    appeals_response_plans?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; date?: string }>;
-      archive?: Array<{ title?: string; url?: string; date?: string }>;
-    };
-    useful_links?: {
-      title?: string;
-      active?: Array<{ title?: string; url?: string; cover?: string }>;
-      archive?: Array<{ title?: string; url?: string; cover?: string }>;
-    };
-  };
-  status?: string;
-  url_alias?: string;
-}
-
-export interface RawJobFields {
-  body?: string;
-  career_categories?: Array<{ name?: string }>;
-  country?: Array<{ name?: string; iso3?: string }>;
-  date?: { created?: string; closing?: string; changed?: string };
-  experience?: Array<{ name?: string }>;
-  how_to_apply?: string;
-  id?: number;
-  source?: Array<{ shortname?: string; name?: string }>;
-  status?: string;
-  theme?: Array<{ name?: string }>;
-  title?: string;
-  type?: Array<{ name?: string }>;
-  url?: string;
-  url_alias?: string;
-}
-
-export interface RawTrainingFields {
-  body?: string;
-  career_categories?: Array<{ name?: string }>;
-  city?: Array<{ name?: string }>;
-  cost?: string;
-  country?: Array<{ name?: string; iso3?: string }>;
-  date?: { start?: string; end?: string; registration?: string; created?: string };
-  event_url?: string;
-  fee_information?: string;
-  format?: Array<{ name?: string }>;
-  how_to_register?: string;
-  id?: number;
-  language?: Array<{ code?: string; name?: string }>;
-  source?: Array<{ shortname?: string; name?: string }>;
-  status?: string;
-  theme?: Array<{ name?: string }>;
-  title?: string;
-  training_language?: Array<{ code?: string; name?: string }>;
-  type?: Array<{ name?: string }>;
-  url?: string;
-  url_alias?: string;
-}
-
-export interface RawSourceFields {
-  homepage?: string;
-  id?: number;
-  name?: string;
-  shortname?: string;
-  type?: { name?: string };
-  url?: string;
-}
+export type RawFields = { [K in keyof typeof rawFields]: z.output<(typeof rawFields)[K]> };
+export type RawReportFields = RawFields['reports'];
+export type RawDisasterFields = RawFields['disasters'];
+export type RawCountryFields = RawFields['countries'];
+export type RawJobFields = RawFields['jobs'];
+export type RawTrainingFields = RawFields['training'];
+export type RawSourceFields = RawFields['sources'];
 
 // ─── Normalized domain types ──────────────────────────────────────────────────
 
@@ -185,6 +181,7 @@ export interface ReportSummary {
   headlineSummary?: string;
   id: number;
   languages?: string[];
+  originUrl?: string;
   primaryCountry?: string;
   /** Uppercase ISO3 code of `primaryCountry`. */
   primaryCountryIso3?: string;
@@ -194,8 +191,19 @@ export interface ReportSummary {
   urlAlias?: string;
 }
 
+/** One slot in ReliefWeb's ordered list, even if the file metadata is incomplete. */
+export interface ReportFile {
+  description?: string;
+  filename?: string;
+  mimeType?: string;
+  pageCount?: number;
+  sizeBytes?: number;
+  url?: string;
+}
+
 export interface ReportDetail extends ReportSummary {
   body?: string;
+  files?: ReportFile[];
 }
 
 export interface DisasterSummary {
@@ -211,6 +219,7 @@ export interface DisasterSummary {
   /** Uppercase ISO3 code of `primaryCountry`. */
   primaryCountryIso3?: string;
   primaryType?: string;
+  relatedGlides?: string[];
   status?: string;
   types?: string[];
   urlAlias?: string;
@@ -221,11 +230,9 @@ export interface DisasterDetail extends DisasterSummary {
   description?: string;
   keyContent?: CuratedLink[];
   profileOverview?: string;
-  /**
-   * Set when ReliefWeb's profile overview is byte-identical to `description`: the text is
-   * carried once, as `description`, and `profileOverview` is omitted. Absent when the overview
-   * differs (it is then kept) or the record has none.
-   */
+  /** The description starts with the complete overview and continues beyond it. */
+  profileOverviewInDescription?: true;
+  /** The description and overview are identical. */
   profileOverviewSameAsDescription?: true;
   usefulLinks?: CuratedLink[];
 }
@@ -286,6 +293,7 @@ export type DisasterArchive = DisasterSummary & { entries: ProfileArchiveEntry[]
 
 export interface JobSummary {
   careerCategories?: string[];
+  cities?: string[];
   countries?: string[];
   /** Uppercase ISO3 codes of `countries`; ReliefWeb sends them lowercase. */
   countryIso3s?: string[];
@@ -294,6 +302,7 @@ export interface JobSummary {
   experienceLevels?: string[];
   id: number;
   sources?: string[];
+  status?: string;
   themes?: string[];
   title: string;
   types?: string[];
@@ -304,12 +313,12 @@ export interface JobDetail extends JobSummary {
   body?: string;
   dateChanged?: string;
   howToApply?: string;
-  status?: string;
   url?: string;
 }
 
 export interface TrainingSummary {
   careerCategories?: string[];
+  cities?: string[];
   cost?: string;
   countries?: string[];
   /** Uppercase ISO3 codes of `countries`; ReliefWeb sends them lowercase. */
@@ -321,6 +330,7 @@ export interface TrainingSummary {
   id: number;
   languages?: string[];
   sources?: string[];
+  status?: string;
   themes?: string[];
   title: string;
   trainingLanguages?: string[];
@@ -329,12 +339,10 @@ export interface TrainingSummary {
 
 export interface TrainingDetail extends TrainingSummary {
   body?: string;
-  cities?: string[];
   dateCreated?: string;
   eventUrl?: string;
   feeInformation?: string;
   howToRegister?: string;
-  status?: string;
   types?: string[];
   url?: string;
 }
@@ -344,6 +352,7 @@ export interface SourceSummary {
   id: number;
   name: string;
   shortname?: string;
+  status?: string;
   types?: string[];
   url?: string;
 }
@@ -389,4 +398,4 @@ export interface ReliefWebQuery {
 }
 
 /** Content types supported by the API. */
-export type ContentType = 'reports' | 'disasters' | 'countries' | 'jobs' | 'training' | 'sources';
+export type ContentType = keyof RawFields;

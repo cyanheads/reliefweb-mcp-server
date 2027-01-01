@@ -7,45 +7,49 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { countryCodesInput, parseCountryCodes } from '@/mcp-server/tools/country-codes.js';
+import { dateBound, resolveBound } from '@/mcp-server/tools/date-bound.js';
+import { facetSchemas, renderFacets, resolveFacets } from '@/mcp-server/tools/facets.js';
 import { limitSchema, resolveLimit, SEARCH_MAX_LIMIT } from '@/mcp-server/tools/limits.js';
 import { pagedPastEndNotice } from '@/mcp-server/tools/pagination.js';
 import { renderPlainTextNotice } from '@/mcp-server/tools/plain-text-notice.js';
-import {
-  DATE_BOUND_FORMAT_MESSAGE,
-  DATE_BOUND_PATTERN,
-  InvalidDateBoundError,
-  resolveDateBound,
-} from '@/services/reliefweb/date-utils.js';
+import { normalizePhrases } from '@/mcp-server/tools/search-input.js';
 import { getReliefWebService } from '@/services/reliefweb/reliefweb-service.js';
 import {
   isRejectedQueryError,
   rejectedQueryMessage,
+  upstreamErrorData,
   upstreamErrorMessage,
 } from '@/services/reliefweb/upstream-errors.js';
 import {
   DISASTER_STATUSES,
   DISASTER_TYPES,
+  resolveDisasterType,
   resolveVocabulary,
   unknownValueMessage,
 } from '@/services/reliefweb/vocabularies.js';
+
+const facetsSchema = facetSchemas('disasters');
 
 export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
   title: 'Search ReliefWeb Disasters',
   description:
     'Search active and historical disasters on ReliefWeb by type, country, status, date range, and GLIDE number. Default preset covers alert, ongoing, and past disasters. Use include_archived=true to reach alert-archive entries as well, for historical research. Returns IDs suitable for use with reliefweb_get_disaster and as disaster_id filter in reliefweb_search_reports.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-  inputAliases: { query: 'text' },
+  inputAliases: { query: 'text', type: 'disaster_type' },
   input: z.object({
+    facets: facetsSchema.input,
     text: z
       .string()
       .optional()
-      .describe('Full-text search query. Matches against disaster name and description.'),
+      .describe(
+        'Search disaster name and description. Terms use AND by default. Use double quotes for phrases, OR for alternatives and -word to exclude a word.',
+      ),
     country: countryCodesInput('disasters'),
     disaster_type: z
       .string()
       .optional()
       .describe(
-        `A complete name matches a whole tag, ignoring case, spacing and punctuation: ${DISASTER_TYPES.join(', ')}. Flood excludes disasters tagged only Flash Flood. Other text searches across type tags, so Cyclone finds both Tropical Cyclone and Extratropical Cyclone.`,
+        `A complete name matches a whole tag, ignoring case, spacing and punctuation. Choose from ${DISASTER_TYPES.join(', ')}. Flood excludes disasters tagged only Flash Flood. Words from these names also search across tags, so Cyclone finds both Tropical Cyclone and Extratropical Cyclone.`,
       ),
     status: z
       .string()
@@ -57,41 +61,25 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       .string()
       .optional()
       .describe(
-        'GLIDE number (global disaster identifier, e.g., EQ-2023-000053-TUR). Use for cross-system disaster correlation.',
+        'Primary GLIDE number (global disaster identifier) for cross-system matching. A complete identifier such as EQ-2025-000043-THA also matches related GLIDE numbers, ignoring case.',
       ),
-    date_from: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-01-15) or full ISO 8601 datetime (2024-01-15T00:00:00+00:00).',
-          ),
-      ])
-      .optional()
-      .describe(
-        'Earliest disaster creation date. Filters on date.created. A bare calendar date such as 2024-01-15 is accepted and resolves to start of that day in UTC; a datetime carrying any offset is resolved to UTC.',
-      ),
-    date_to: z
-      .union([
-        z.literal(''),
-        z
-          .string()
-          .regex(DATE_BOUND_PATTERN, DATE_BOUND_FORMAT_MESSAGE)
-          .describe(
-            'Calendar date (2024-01-31) or full ISO 8601 datetime (2024-01-31T23:59:59+00:00).',
-          ),
-      ])
-      .optional()
-      .describe(
-        'Latest disaster creation date. Pair with date_from for a date range. A bare calendar date resolves to end of that day in UTC, so the range covers it in full; a datetime carrying any offset is resolved to UTC.',
-      ),
+    date_from: dateBound.describe(
+      'Earliest ReliefWeb page creation date. Use event_from for the event itself. Filters on date.created. A bare calendar date such as 2024-01-15 is accepted and resolves to start of that day in UTC; a datetime carrying any offset is resolved to UTC.',
+    ),
+    date_to: dateBound.describe(
+      'Latest ReliefWeb page creation date. Use event_to for the event itself. Pair with date_from for a date range. A bare calendar date resolves to end of that day in UTC, so the range covers it in full; a datetime carrying any offset is resolved to UTC.',
+    ),
+    event_from: dateBound.describe(
+      'Earliest event date (date.event). Use a calendar date for start of day UTC or an ISO 8601 datetime.',
+    ),
+    event_to: dateBound.describe(
+      'Latest event date (date.event). Use a calendar date through 23:59:59 UTC or an ISO 8601 datetime.',
+    ),
     sort: z
       .string()
       .optional()
       .describe(
-        'Sort order. Use date.created:desc for newest first (default), date.created:asc for oldest, score:desc for relevance.',
+        'Sort order. Use date.created:desc for newest pages first (default), date.event:desc for latest events, date.created:asc for oldest, score:desc for relevance.',
       ),
     include_archived: z
       .boolean()
@@ -114,6 +102,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       ),
   }),
   output: z.object({
+    facets: facetsSchema.output,
     items: z
       .array(
         z
@@ -125,6 +114,10 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
               .optional()
               .describe('Disaster status: alert, ongoing, past, or alert-archive.'),
             glide: z.string().optional().describe('GLIDE number for cross-system correlation.'),
+            relatedGlides: z
+              .array(z.string())
+              .optional()
+              .describe('Complete related GLIDE numbers.'),
             dateEvent: z.string().optional().describe('Event date (ISO 8601), when available.'),
             dateCreated: z.string().optional().describe('ReliefWeb index date (ISO 8601).'),
             primaryCountry: z.string().optional().describe('Primary affected country.'),
@@ -169,6 +162,8 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
         glide: z.string().optional().describe('GLIDE number filter applied.'),
         dateFrom: z.string().optional().describe('Earliest creation date filter applied.'),
         dateTo: z.string().optional().describe('Latest creation date filter applied.'),
+        eventFrom: z.string().optional().describe('Earliest event date applied, UTC.'),
+        eventTo: z.string().optional().describe('Latest event date applied, UTC.'),
         sort: z.string().describe('Sort order the query used (resolved, including the default).'),
         preset: z
           .string()
@@ -194,6 +189,12 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
   },
   errors: [
     {
+      reason: 'unknown_disaster_type',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'The value has no type words or contains an unsupported word.',
+      recovery: `Choose a disaster type or words from these names. Valid types include ${DISASTER_TYPES.join(', ')}.`,
+    },
+    {
       reason: 'invalid_date',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'A date bound contains impossible calendar or time components.',
@@ -217,7 +218,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
     {
       reason: 'upstream_error',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'The ReliefWeb API was unreachable, timed out, or returned a server error.',
+      when: 'The ReliefWeb API was unreachable, timed out, or returned an error or malformed response.',
       recovery:
         'Wait a moment and retry. If the message names a configuration or quota problem — an unapproved appname, or the 1,000 calls/day limit — that must be resolved before any retry can succeed.',
     },
@@ -230,7 +231,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       'reliefweb_search_disasters',
       ctx,
     );
-    const input = { ...requestedInput, limit };
+    const input = { ...requestedInput, text: normalizePhrases(requestedInput.text), limit };
     ctx.log.info('reliefweb_search_disasters', {
       text: input.text,
       country: input.country,
@@ -240,25 +241,15 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
 
     const countryCodes = parseCountryCodes(input.country);
     const country = countryCodes?.join(',');
-    const resolveBound = (field: 'date_from' | 'date_to', bound: 'from' | 'to') => {
-      try {
-        return resolveDateBound(input[field], bound);
-      } catch (error) {
-        if (error instanceof InvalidDateBoundError) {
-          throw ctx.fail(
-            'invalid_date',
-            `Invalid ${field} value "${error.value}". ${DATE_BOUND_FORMAT_MESSAGE}`,
-          );
-        }
-        throw error;
-      }
-    };
-    const dateFrom = resolveBound('date_from', 'from');
-    const dateTo = resolveBound('date_to', 'to');
+    const invalidDate = (message: string) => ctx.fail('invalid_date', message);
+    const dateFrom = resolveBound(input.date_from, 'date_from', invalidDate);
+    const dateTo = resolveBound(input.date_to, 'date_to', invalidDate);
+    const eventFrom = resolveBound(input.event_from, 'event_from', invalidDate);
+    const eventTo = resolveBound(input.event_to, 'event_to', invalidDate);
 
-    const disasterType = input.disaster_type?.trim()
-      ? (resolveVocabulary(input.disaster_type, DISASTER_TYPES).value ?? input.disaster_type)
-      : undefined;
+    const { value: disasterType, unmatched } = resolveDisasterType(input.disaster_type);
+    if (unmatched.length)
+      throw ctx.fail('unknown_disaster_type', `Unknown disaster type "${input.disaster_type}".`);
     const status = resolveVocabulary(input.status, DISASTER_STATUSES, { multiValue: true });
     if (status.unmatched.length > 0) {
       throw ctx.fail(
@@ -267,7 +258,9 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       );
     }
 
+    const bounds = { ...(eventFrom ? { eventFrom } : {}), ...(eventTo ? { eventTo } : {}) };
     const appliedFilters = {
+      ...bounds,
       ...(input.text?.trim() ? { text: input.text } : {}),
       ...(country ? { country } : {}),
       ...(disasterType ? { disasterType } : {}),
@@ -281,9 +274,12 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       offset: input.offset,
     };
 
+    const notices: string[] = [];
     const result = await getReliefWebService()
       .searchDisasters(
         {
+          ...resolveFacets(input.facets, 'reliefweb_search_disasters', ctx, notices),
+          ...bounds,
           ...(input.text?.trim() ? { text: input.text } : {}),
           ...(countryCodes ? { country: countryCodes } : {}),
           ...(disasterType ? { disasterType } : {}),
@@ -299,6 +295,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
         ctx,
       )
       .catch((err: unknown) => {
+        ctx.signal.throwIfAborted();
         if (isRejectedQueryError(err)) {
           throw ctx.fail('invalid_query', rejectedQueryMessage('disasters', err), undefined, {
             cause: err,
@@ -307,7 +304,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
         throw ctx.fail(
           'upstream_error',
           upstreamErrorMessage('ReliefWeb API error while searching disasters.', err),
-          undefined,
+          upstreamErrorData(err),
           { cause: err },
         );
       });
@@ -315,7 +312,7 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
     ctx.enrich.total(result.totalCount);
 
     if (result.items.length === 0 && result.totalCount > 0) {
-      notice(
+      notices.push(
         pagedPastEndNotice({
           subject: 'disasters',
           offset: input.offset,
@@ -325,6 +322,8 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       );
     } else if (result.items.length === 0) {
       const filters: string[] = [];
+      if (eventFrom) filters.push(`event_from=${eventFrom}`);
+      if (eventTo) filters.push(`event_to=${eventTo}`);
       if (input.text) filters.push(`text="${input.text}"`);
       if (country) filters.push(`country=${country}`);
       if (disasterType) filters.push(`type="${disasterType}"`);
@@ -332,21 +331,31 @@ export const reliefwebSearchDisasters = tool('reliefweb_search_disasters', {
       if (input.glide) filters.push(`glide=${input.glide}`);
       if (dateFrom) filters.push(`date_from=${dateFrom}`);
       if (dateTo) filters.push(`date_to=${dateTo}`);
-      notice(
+      notices.push(
         `No disasters matched ${filters.length > 0 ? filters.join(', ') : 'the given filters'}. Try removing filters, using different disaster type names, or setting include_archived=true for historical data.`,
       );
     }
 
-    return { items: result.items, appliedFilters };
+    if (notices.length) notice(notices.join(' '));
+    return {
+      items: result.items,
+      appliedFilters,
+      ...(result.facets ? { facets: result.facets } : {}),
+    };
   },
 
   format: (result) => {
-    const lines: string[] = [renderAppliedFilters(result.appliedFilters)];
+    const lines: string[] = [
+      renderAppliedFilters(result.appliedFilters),
+      ...renderFacets(result.facets),
+    ];
     for (const item of result.items) {
       lines.push(`\n**${escapeMarkdownInline(item.name)}**`);
       lines.push(`**ID:** ${item.id}`);
       if (item.status) lines.push(`**Status:** ${escapeMarkdownInline(item.status)}`);
       if (item.glide) lines.push(`**GLIDE:** ${escapeMarkdownInline(item.glide)}`);
+      if (item.relatedGlides?.length)
+        lines.push(`**Related GLIDEs:** ${escapeMarkdownInline(item.relatedGlides.join(', '))}`);
       if (item.primaryType) lines.push(`**Type:** ${escapeMarkdownInline(item.primaryType)}`);
       if (item.types?.length)
         lines.push(`**Types:** ${escapeMarkdownInline(item.types.join(', '))}`);
@@ -379,6 +388,8 @@ function renderAppliedFilters(f: {
   glide?: string | undefined;
   dateFrom?: string | undefined;
   dateTo?: string | undefined;
+  eventFrom?: string | undefined;
+  eventTo?: string | undefined;
   sort: string;
   preset: string;
   limit: number;
@@ -392,6 +403,8 @@ function renderAppliedFilters(f: {
   if (f.glide != null) parts.push(`glide=${escapeMarkdownInline(f.glide)}`);
   if (f.dateFrom != null) parts.push(`dateFrom=${f.dateFrom}`);
   if (f.dateTo != null) parts.push(`dateTo=${f.dateTo}`);
+  if (f.eventFrom) parts.push(`eventFrom=${f.eventFrom}`);
+  if (f.eventTo) parts.push(`eventTo=${f.eventTo}`);
   parts.push(
     `sort=${escapeMarkdownInline(f.sort)}`,
     `preset=${f.preset}`,

@@ -205,6 +205,7 @@ const OVERVIEW_ID = {
   prefixOver: 404,
   absentFits: 405,
   absentOver: 406,
+  prefixStillOver: 407,
 } as const;
 
 const OVERVIEW_FIXTURES = new Map<number, ReturnType<typeof overviewFields>>([
@@ -214,6 +215,7 @@ const OVERVIEW_FIXTURES = new Map<number, ReturnType<typeof overviewFields>>([
   [OVERVIEW_ID.prefixOver, overviewFields('prefix', FITS_ONCE)],
   [OVERVIEW_ID.absentFits, overviewFields('absent', FITS_ONCE)],
   [OVERVIEW_ID.absentOver, overviewFields('absent', OVER_BUDGET)],
+  [OVERVIEW_ID.prefixStillOver, overviewFields('prefix', OVER_BUDGET)],
 ]);
 
 function contractText(result: Awaited<ReturnType<typeof runToolContract>>): string {
@@ -319,17 +321,20 @@ describe('description and profile overview through the real service', () => {
     expect(err.data?.available).toEqual(expect.arrayContaining(['description', 'profileOverview']));
   });
 
-  it('leaves prefix and absent overviews unchanged in full, outline, and selection modes', async () => {
+  it('flags a complete prefix and keeps the original overview selectable, even after outlining', async () => {
     const small = overviewText(1_000);
     const prefixFull = await callTool({ id: OVERVIEW_ID.prefixSmall });
     expect(prefixFull.record).toMatchObject({
       kind: 'full',
       description: `${small}${LINK_TAIL}`,
-      profileOverview: small,
+      profileOverviewInDescription: true,
     });
     expect(prefixFull.record).not.toHaveProperty('profileOverviewSameAsDescription');
-    expect(prefixFull.text).toContain(`## Overview\n\n${small}`);
-    expect(prefixFull.text).not.toContain('**Profile overview:**');
+    expect(prefixFull.record).not.toHaveProperty('profileOverview');
+    expect(prefixFull.text).not.toContain('## Overview');
+    expect(prefixFull.text).toContain(
+      '**Profile overview:** included at the start of the description',
+    );
 
     const absentFull = await callTool({ id: OVERVIEW_ID.absentFits });
     expect(absentFull.record).toMatchObject({ kind: 'full', description: overviewText(FITS_ONCE) });
@@ -338,10 +343,16 @@ describe('description and profile overview through the real service', () => {
     expect(absentFull.text).not.toContain('## Overview');
     expect(absentFull.text).not.toContain('**Profile overview:**');
 
-    const prefixOutline = await callTool({ id: OVERVIEW_ID.prefixOver });
+    const prefixFits = await callTool({ id: OVERVIEW_ID.prefixOver });
+    expect(prefixFits.record).toMatchObject({ kind: 'full', profileOverviewInDescription: true });
+    expect(prefixFits.record).not.toHaveProperty('profileOverview');
+    const prefixOutline = await callTool({ id: OVERVIEW_ID.prefixStillOver });
     expect(prefixOutline.record.kind).toBe('outline');
     const prefixNames = prefixOutline.record.sections?.map((s) => s.name);
-    expect(prefixNames).toEqual(expect.arrayContaining(['description', 'profileOverview']));
+    expect(prefixNames).toEqual(
+      expect.arrayContaining(['description', 'profileOverviewInDescription']),
+    );
+    expect(prefixNames).not.toContain('profileOverview');
     expect(prefixNames).not.toContain('profileOverviewSameAsDescription');
 
     const absentOutline = await callTool({ id: OVERVIEW_ID.absentOver });
@@ -356,6 +367,15 @@ describe('description and profile overview through the real service', () => {
       sections: ['profileOverview'],
     });
     expect(prefixSelected.record.profileOverview).toBe(overviewText(FITS_ONCE));
+    const both = await callTool({
+      id: OVERVIEW_ID.prefixStillOver,
+      sections: ['description', 'profileOverview', 'profileOverviewInDescription'],
+    });
+    expect(both.record).toMatchObject({
+      profileOverview: overviewText(OVER_BUDGET),
+      description: `${overviewText(OVER_BUDGET)}${LINK_TAIL}`,
+      profileOverviewInDescription: true,
+    });
 
     const err = await contractError(reliefwebGetDisaster, {
       id: OVERVIEW_ID.absentOver,
@@ -441,6 +461,10 @@ describe('reliefwebGetDisaster', () => {
     expect(result.kind).toBe('outline');
     expect(result.description).toBeUndefined();
     expect(result.profileOverview).toBeUndefined();
+    expect(result.keyContent).toEqual(disaster.keyContent);
+    expect(textOf(reliefwebGetDisaster.format!(result))).toContain('Key Update');
+    expect(result.outlineNotice).toContain('description (36851 bytes)');
+    expect(result.outlineNotice).toContain('profileOverview (32391 bytes)');
 
     const names = result.sections?.map((s) => s.name);
     expect(names?.slice().sort()).toEqual(Object.keys(disaster).sort());
