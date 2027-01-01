@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.0](changelog/0.5.x/0.5.0.md) — 2026-12-31 · ⚠️ Breaking
+
+Read selected pages of ReliefWeb PDFs and get breakdowns across all four searches.
+
 ## [0.4.1](changelog/0.4.x/0.4.1.md) — 2026-12-21
 
 Report facets, exact disaster tags and input aliases
