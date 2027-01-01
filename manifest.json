@@ -33,8 +33,8 @@
   "user_config": {
     "reliefweb_clamp_limits": {
       "type": "boolean",
-      "title": "Clamp page, archive and facet limits",
-      "description": "Reduce oversized page, archive and facet limits to the supported maximum and report the applied value.",
+      "title": "Clamp search, archive, facet and PDF page limits",
+      "description": "Reduce oversized search, archive, facet and PDF page limits to the supported maximum and report the applied value.",
       "default": true,
       "required": false
     },

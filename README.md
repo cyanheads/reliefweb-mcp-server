@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.4.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reliefweb-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reliefweb-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reliefweb-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.4.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reliefweb-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reliefweb-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reliefweb-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -36,24 +36,24 @@ Humanitarian reports, disasters, jobs, training, and country profiles from Relie
 | Tool | Description |
 |:---|:---|
 | `reliefweb_search_reports` | Search humanitarian reports with filtering by country, disaster, format, theme, language, source, and date |
-| `reliefweb_get_report` | Fetch a single report by numeric ID with full body text and metadata |
-| `reliefweb_search_disasters` | Search disasters by type, country, status, GLIDE number, and date range |
+| `reliefweb_get_report` | Read a report, inspect its files or extract text from selected PDF pages |
+| `reliefweb_search_disasters` | Search by type, country, status, main or related GLIDE number, event date and index date |
 | `reliefweb_get_disaster` | Fetch a disaster record with profile, key content links, appeals, and response plans |
-| `reliefweb_get_country` | Fetch a country profile by ISO3 code with overview, appeals, and curated links |
+| `reliefweb_get_country` | Look up a country’s status, appeals and curated links by ISO3 code |
 | `reliefweb_list_countries` | List countries tracked by ReliefWeb, looked up by name or filtered to active humanitarian situations |
-| `reliefweb_search_jobs` | Search humanitarian job listings by country, organization, job type, career category, theme, and experience level |
+| `reliefweb_search_jobs` | Search humanitarian job listings by country, organization, job type, career category, theme, experience level and posting date |
 | `reliefweb_get_job` | Fetch a job posting by numeric ID with the full vacancy description and application instructions |
 | `reliefweb_search_training` | Search training by format, country, career category, cost, listing or delivery language, and date — upcoming starts and undated listings by default |
 | `reliefweb_get_training` | Fetch a training listing by numeric ID with the full description, registration instructions, and cost detail |
-| `reliefweb_list_sources` | Browse contributing organizations by name and type |
+| `reliefweb_list_sources` | Browse contributing organizations by name and type, including archived sources on request |
 
 ### Resources
 
 | Resource | Description |
 |:---|:---|
-| `reliefweb://reports/{id}` | Full report record by numeric ID — metadata, body text, file URLs, and linked disasters. The ID segment must be digits only |
+| `reliefweb://reports/{id}` | Full report record by numeric ID — metadata, body text, publisher reference, files, and linked disasters. The ID segment must be digits only |
 | `reliefweb://disasters/{id}` | Disaster record by numeric ID — type, status, GLIDE, description, and active curated links with their report IDs. The ID segment must be digits only |
-| `reliefweb://countries/{iso3}` | Country profile by ISO3 code — overview, situation summary, and active curated links with their report IDs |
+| `reliefweb://countries/{iso3}` | Country profile by ISO3 code — status and active curated links with their report IDs |
 
 ### Prompts
 
@@ -63,19 +63,25 @@ Humanitarian reports, disasters, jobs, training, and country profiles from Relie
 
 ## Capability reference
 
-Searches and lists accept `query` as an alias for `text`. Each numeric detail tool accepts its own qualified ID (`report_id`, `disaster_id`, `job_id` or `training_id`) in place of `id`. Send one spelling per call. On report searches, `disaster_id` filters reports linked to that disaster.
+Searches and lists accept `query` as an alias for `text`. Disaster search accepts `type` for `disaster_type`. Each numeric detail tool accepts its own qualified ID (`report_id`, `disaster_id`, `job_id` or `training_id`) in place of `id`. Send one spelling per call. On report searches, `disaster_id` filters reports linked to that disaster.
 
-Search and list pages default to 10 records (100 for countries), profile archives to 25 entries and report facets to 10 buckets each. The maximum is 1,000 records per page, 100 archive entries or 100 buckets per facet. Larger integers clamp with a notice showing the requested and applied values. Set `RELIEFWEB_CLAMP_LIMITS=false` to reject them. Zero, negative and fractional limits are always rejected.
+Search and list pages default to 10 records (100 for countries), profile archives to 25 entries, PDF reads to 10 pages and facets to 10 buckets each. The maximum is 1,000 records per page, 100 archive entries, 100 PDF pages or 100 buckets per facet. Larger integers clamp with a notice showing the requested and applied values. Set `RELIEFWEB_CLAMP_LIMITS=false` to reject them. Zero, negative and fractional limits are always rejected.
+
+All four searches match every word in `text` by default. Quote a phrase with straight or paired typographic double quotes, widen with `OR`, or exclude a word with `-word`. Use `facets` to count **all** matching records alongside one page. Date buckets run newest first. If `more` is true, narrow the date range to see older intervals.
+
+On reports, jobs and training, `source` resolves full names and short names against the directory, including archived organizations. A shared name matches all its source IDs. Use the full name to distinguish organizations that share a short name. For example, `Associated Press` and `Advocacy Project` both use `AP`. The whole value is checked first, so `ICDDR,B` names one organization. When every part resolves, `OCHA,WFP` requires both. A notice identifies broader word searches when a name cannot be resolved or the directory is unavailable.
+
+The detail tools return whole records up to 24,000 serialized bytes. An oversized record includes a complete index and the smallest whole sections that fit. `outlineNotice` names the rest. Send `sections` to read selected fields in full with the record identity.
 
 ### `reliefweb_search_reports` <sub>tool</sub>
 
-- Full-text query plus filters: country (ISO3), disaster ID, format, theme, language (ISO 639-1, any case), and source shortname
+- Filter by country (ISO3), disaster ID, format, theme, language and source. Use `en`, `fr`, `es`, `ar`, `ru`, `ot` (Other) or their English names. The same choices apply to training
 - `country` takes one or more ISO3 codes in any case, separated by commas or spaces; several codes match reports tagged with every listed country. A name or two-letter code is rejected with a pointer to `reliefweb_list_countries` `text`
 - `theme` resolves to a canonical ReliefWeb theme and filters whole theme tags: the theme name, an abbreviation (`WASH`, `CCCM`, `NFI`), or a word found in only one theme name (`Protection`). Comma-separated themes must all be present. A word shared by several themes (`Food`) or a phrase mixing them (`Food Security`) is rejected with the valid list
-- Each report carries its linked `disasters` (`id`, `name`, optional `glide`) and uppercase `primaryCountryIso3` / `countryIso3s`
+- `originUrl` carries the publisher reference when supplied. Reports can also include linked `disasters` (`id`, `name`, optional `glide`) and uppercase `primaryCountryIso3` / `countryIso3s`
 - Date range filtering on source publication date (`date_from`/`date_to`) — a bare `2024-01-15` works alongside full ISO 8601
 - Format is a closed set: `News and Press Release`, `Situation Report`, `Map`, `Infographic`, `Analysis`, `Other`, `Assessment`, `Manual and Guideline`, `Appeal`, `UN Document`, `Evaluation and Lessons Learned` — matched ignoring case, spacing, and punctuation; anything else is rejected with the list
-- Raw `filter` object for compound conditions the named params don't cover
+- A raw `filter` combines with named filters using AND. For example, `{"field":"disaster_type.name.exact","value":"Epidemic"}` selects that hazard across disasters
 - Optional `facets` break down all matching reports by source, organization type, country, primary country, format, theme, disaster type or publication date. Each field can appear once.
 - Pagination via `offset`/`limit`, up to 1,000 per call (default 10)
 - `include_archived` has no effect — reports carry no archived class, so every report is already in scope
@@ -93,15 +99,26 @@ To compare the top two sources with yearly report counts for one disaster, reque
 }
 ```
 
-Each field in `facets` returns `buckets` with a value and count, `missing` for reports without the field and `more` for additional buckets. Omitted measurements are unknown. Only `date.original` takes an interval (`year` by default or `month`). Date buckets start with the earliest interval. Narrow the date range to see later intervals when `more` is true.
+Each field in `facets` returns `buckets` with a value and count, `missing` for reports without the field and `more` for additional buckets. Omitted measurements are unknown. Only `date.original` takes an interval (`year` by default or `month`).
+
+Report facet fields also work in `filter`. Plain names match words. Use `theme.name.exact` or `disaster_type.name.exact` for whole tags. Exact short names are case-sensitive. Supply lowercase codes for `country.iso3.exact` and `primary_country.iso3.exact`, even though buckets display uppercase codes.
+
+| Raw field | What it selects |
+|:---|:---|
+| `source.shortname.exact`, `source.type.name` | A source such as `WFP`, or an organization type such as `Government` |
+| `primary_country.iso3.exact` | Reports mainly about the specified country |
+| `date.created` | Reports indexed within a range such as `{"from":"2026-01-01T00:00:00+00:00"}` |
+| `headline`, `file` | A headline or attachment, respectively, when `value` is omitted |
+
+Supply a field and `value` for a match, or omit `value` to test presence. Use `negate: true` to invert a condition. Group nested `conditions` with `operator` set to `AND` or `OR`.
 
 ---
 
 ### `reliefweb_get_report` <sub>tool</sub>
 
-- Full body Markdown, all metadata, and file attachment URLs
-- Use after `reliefweb_search_reports` to retrieve content — bodies run 10–100KB
-- Over the response budget, returns a section outline instead; `sections: ["body"]` pulls the body back on its own
+- Use the report ID from search to read the Markdown body when present, `originUrl`, and `files` in report order. File entries can include the URL, filename, description, page count, byte size and media type. `fileUrls` remains available separately
+- Request `sections: ["body"]` for the full body or `sections: ["files"]` to choose a volume. For a PDF up to 50 MB, pass `attachment` instead of `sections`. Only an attachment request downloads the file
+- For example, `{"id":4146400,"attachment":{"file":1,"page":1,"limit":10}}` reads pages 1–10 of file 1. Follow `attachment.nextPage` with the same report and file. Page numbers start at 1. A page flagged `noExtractableText` may still contain visual information
 - Returns structured `not_found` when the ID doesn't exist
 
 ---
@@ -109,9 +126,10 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 ### `reliefweb_search_disasters` <sub>tool</sub>
 
 - Filtering by disaster type, country (one or more ISO3 codes, as on reports), status, and GLIDE number for cross-system correlation
-- A complete `disaster_type` matches a whole tag regardless of case, spacing or punctuation. `Flood` excludes disasters tagged only `Flash Flood`. Other text searches across tags, so `Cyclone` finds both cyclone types.
+- A complete `disaster_type` matches a whole tag regardless of case, spacing or punctuation. `Flood` excludes disasters tagged only `Flash Flood`. Broad terms still search across tags, so `Cyclone` finds both cyclone types. Unknown types such as `Hurricane` are rejected.
 - Each disaster carries uppercase `primaryCountryIso3` / `countryIso3s`
-- Date range filtering on disaster creation date (`date_from`/`date_to`) — a bare `2024-01-15` works alongside full ISO 8601
+- Use `event_from` and `event_to` for when a disaster happened, `date_from` and `date_to` for when ReliefWeb indexed it. The ranges can be combined. Sort by `date.event:desc` for the most recent events
+- A complete GLIDE number can match a related event. Check `glide` and `relatedGlides` on the result. Facets cover type, primary type, country, status and event year or month
 - Status is a closed set: `alert`, `ongoing`, `past`, `alert-archive`; comma-separate for multiple, matched ignoring case, spacing, and punctuation
 - `alert-archive` is reachable only with `include_archived=true` — the default preset hides it
 - Pagination via `offset`/`limit`, up to 1,000 per call (default 10)
@@ -122,7 +140,7 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 ### `reliefweb_get_disaster` <sub>tool</sub>
 
 - Full description, profile overview, affected countries (names and uppercase ISO3 codes), and GLIDE number
-- A profile overview identical to the description is returned once, as `description`, with `profileOverviewSameAsDescription: true` in place of `profileOverview`; `sections: ["profileOverview"]` still returns the stored text
+- When the overview equals the description (`profileOverviewSameAsDescription`) or is its exact prefix (`profileOverviewInDescription`), the default response omits `profileOverview`. Read `description` or request `sections: ["profileOverview"]` for the exact stored text
 - Curated-link entries, active and archived, carry a `reportId` when the link is a ReliefWeb node link (`https://reliefweb.int/node/<id>`, with or without `/edit`), parsed from the URL and not verified — pass it to `reliefweb_get_report`
 - Retrieves archived disaster records as well as current ones
 - Three curated lists — `keyContent`, `appealsResponsePlans`, `usefulLinks` — each returns only its currently-active entries; archived entries page via `archive: { list: <name> }`
@@ -134,7 +152,7 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 
 ### `reliefweb_get_country` <sub>tool</sub>
 
-- Situation overview text curated by OCHA editors
+- Status and curated links when available. For a written summary use `reliefweb_search_reports` with the country code and `format: "Situation Report"`
 - Three curated lists — `keyContent`, `appealsResponsePlans`, `usefulLinks` — each returns only its currently-active entries; archived entries (thousands deep for a long-running crisis) page via `archive: { list: <name> }`
 - `sections` and `archive` are alternative modes — a call supplying both is rejected
 - Carries the same section-outline behavior as the other detail tools, though an active-only profile is small enough that it rarely reaches the budget
@@ -156,10 +174,12 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 
 ### `reliefweb_search_jobs` <sub>tool</sub>
 
-- Filtering by country (one or more ISO3 codes), organization shortname, job type, career category, theme, and experience level
+- Filter by country (one or more ISO3 codes), organization, job type, career category, theme and experience level. A whole number of years selects the corresponding level, so `7` matches `5-9 years`. Comma-separated levels match any listed level
 - `job_type` is `Job`, `Consultancy`, `Internship`, `Tender/RFPs/EOIs`, or `Volunteer Opportunity`; a word found in only one type (`Tender`, `Volunteer`) also resolves, and comma-separated types match any of them
 - `career_category` and `theme` resolve to canonical ReliefWeb names and filter whole tags — the name, an abbreviation (`ICT`, `M&E`, `HR`; `WASH`, `CCCM`, `NFI`), or a word found in only one name (`Logistics`, `Protection`). Comma-separated values must all be present; a word shared by several names is rejected with the valid list
 - Returns current open postings by default; `include_archived=true` reaches the closed archive, far larger than the open set
+- `date_from` and `date_to` bound posting dates. Facets cover employer, organization type, country, job type, career category, experience, theme and posting year, month or week
+- Rows and job details include status and cities when supplied. Many recent postings omit the city
 - Sortable by newest posting (`date.created:desc`, default) or soonest closing (`date.closing:asc`)
 - Pagination via `offset`/`limit`, up to 1,000 per call (default 10)
 - Each posting carries uppercase `countryIso3s` beside the country names
@@ -187,6 +207,7 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 - `include_archived=true` reaches concluded listings and drops that default scope, so an otherwise unbounded search reaches the whole record, dated or not
 - Ordered by `date.start:asc, date.created:desc` by default (distinct from report date fields): dated listings first, soonest-starting, then undated ones, newest-posted; a supplied `sort` is the only key
 - Each listing carries uppercase `countryIso3s` beside the country names
+- Search rows include status and cities when supplied. Facets cover source, organization type, country, format, cost, type, career category, theme, delivery language and start year or month
 - Returns IDs for `reliefweb_get_training`
 
 ---
@@ -205,15 +226,15 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 ### `reliefweb_list_sources` <sub>tool</sub>
 
 - Optional filtering by name text or organization `type`: `Government`, `International Organization`, `Non-governmental Organization`, `Academic and Research Institution`, `Media`, `Red Cross/Red Crescent Movement`, `Other`
-- Returns short names, types, organization URLs, and homepage URLs
+- Returns short names, status, types, organization URLs and homepage URLs when available. The default includes active and inactive organizations. `include_archived=true` also reaches archived ones. Check `appliedFilters` for the directory scope and page
 - Pagination via `offset`/`limit`, up to 1,000 per call (default 10)
-- Use `shortname` with the `source` filter in `reliefweb_search_reports`, `reliefweb_search_jobs`, and `reliefweb_search_training`
+- Pass the full name or `shortname` as `source` in `reliefweb_search_reports`, `reliefweb_search_jobs` and `reliefweb_search_training`. Prefer the full name when the short name is shared
 
 ---
 
 ### `reliefweb://reports/{id}` <sub>resource</sub>
 
-- Full report record as `application/json` — metadata, body text, file URLs, linked `disasters`, and uppercase country ISO3 codes
+- Full report record as `application/json` — metadata, body text, `originUrl`, `files`, `fileUrls`, linked `disasters`, and uppercase country ISO3 codes
 - `id` must be digits only, exactly as search returned it
 - Always returns the whole record — no section selector; use `reliefweb_get_report` for an oversized report
 
@@ -222,7 +243,7 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 ### `reliefweb://disasters/{id}` <sub>resource</sub>
 
 - Disaster record as `application/json` — type, status, GLIDE, description, affected countries with uppercase ISO3 codes, and curated content links with the report IDs their URLs name
-- A profile overview identical to the description appears once, as `description`, with `profileOverviewSameAsDescription: true` in place of `profileOverview`
+- An overview that equals the description (`profileOverviewSameAsDescription`) or starts it (`profileOverviewInDescription`) appears only in `description`. Use the disaster tool for the original overview
 - `id` must be digits only, exactly as search returned it
 - Always returns the whole record — no section selector; use `reliefweb_get_disaster` for an oversized disaster or to page an archive
 
@@ -230,7 +251,7 @@ Each field in `facets` returns `buckets` with a value and count, `missing` for r
 
 ### `reliefweb://countries/{iso3}` <sub>resource</sub>
 
-- Country profile as `application/json` — uppercase ISO3 code, situation status, overview, and the active entries of each curated link list, with the report IDs their URLs name
+- Country profile as `application/json` — uppercase ISO3 code, situation status and the active entries of each curated link list, with the report IDs their URLs name
 - `iso3` is a 3-letter ISO 3166-1 alpha-3 code, any case
 - Always returns the whole profile — no section selector; use `reliefweb_get_country` for an oversized profile or to page a list's archived entries
 
@@ -258,14 +279,14 @@ ReliefWeb-specific:
 - Country filters take ISO3 codes only; names and two-letter codes are rejected at the schema with a pointer to the `reliefweb_list_countries` name lookup
 - Date bounds reject impossible calendar dates and times locally; valid end-of-day `24:00` resolves to the next midnight
 - `RELIEFWEB_APP_NAME` validated at startup — required by the API since November 2025
-- 1,000 calls/day API quota, surfaced in each search and list tool's upstream-error recovery text
+- 1,000 API requests per day. Source lookup can use multiple requests when refreshing its cached directory
 
 Agent-friendly output:
 
 - Body text excluded from search results by design — agents fetch it explicitly with the matching `reliefweb_get_*` tool to control context budget
-- Oversized records outline rather than truncate, with a section selector to retrieve exactly what's needed
+- Oversized records include an index and small sections. `sections` retrieves omitted fields in full
 - Curated-profile archives are paged rather than dropped, with honest totals and a next offset while more remain
-- Typed `not_found` error contracts and empty-result notices that echo applied filters and suggest how to broaden
+- Missing records return `not_found`. API failures return `upstream_error` with recovery guidance. Requests allow 20 seconds per attempt within a shared 45-second deadline
 
 ## Getting started
 
@@ -304,7 +325,7 @@ Register an appname at [ReliefWeb API](https://reliefweb.int/help/api). For Dock
 | Variable | Description | Default |
 |:---|:---|:---|
 | `RELIEFWEB_APP_NAME` | **Required.** Pre-approved appname for the ReliefWeb API v2. Register at reliefweb.int/help/api. | — |
-| `RELIEFWEB_CLAMP_LIMITS` | Clamp page, archive and facet limits with a notice. `false` enforces the maxima at validation. | `true` |
+| `RELIEFWEB_CLAMP_LIMITS` | Clamp search, archive, facet and PDF page limits with a notice. `false` enforces the maxima at validation. | `true` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http` | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port | `3010` |
 | `MCP_HTTP_ENDPOINT_PATH` | HTTP endpoint path where the MCP server is mounted | `/mcp` |
@@ -330,7 +351,7 @@ When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/repor
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+ for the built server).
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+ for the built server).
 
 ```sh
 git clone https://github.com/cyanheads/reliefweb-mcp-server.git

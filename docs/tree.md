@@ -1,6 +1,6 @@
 # reliefweb-mcp-server - Directory Structure
 
-Generated on: 2026-12-21 16:40:32
+Generated on: 2027-01-01 03:54:00
 
 ```text
 reliefweb-mcp-server/
@@ -136,7 +136,6 @@ reliefweb-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── split-changelog.ts
 │   └── tree.ts
@@ -170,17 +169,27 @@ reliefweb-mcp-server/
 │   │       │   ├── search-reports.tool.ts
 │   │       │   └── search-training.tool.ts
 │   │       ├── country-codes.ts
+│   │       ├── date-bound.ts
 │   │       ├── document-sections.ts
+│   │       ├── facets.ts
 │   │       ├── limits.ts
 │   │       ├── linked-disasters.ts
 │   │       ├── pagination.ts
 │   │       ├── plain-text-notice.ts
-│   │       └── profile-archive.ts
+│   │       ├── profile-archive.ts
+│   │       ├── report-attachments.ts
+│   │       └── search-input.ts
 │   ├── services/
 │   │   └── reliefweb/
 │   │       ├── date-utils.ts
+│   │       ├── pdf-download.ts
+│   │       ├── reliefweb-request.ts
 │   │       ├── reliefweb-service.ts
-│   │       ├── report-facets.ts
+│   │       ├── report-files.ts
+│   │       ├── report-pdf-worker.ts
+│   │       ├── report-pdf.ts
+│   │       ├── search-facets.ts
+│   │       ├── source-directory.ts
 │   │       ├── types.ts
 │   │       ├── upstream-errors.ts
 │   │       └── vocabularies.ts
@@ -200,12 +209,15 @@ reliefweb-mcp-server/
 │   │   └── clean-mcpb.test.ts
 │   ├── services/
 │   │   ├── date-utils.test.ts
+│   │   ├── reliefweb-request.test.ts
 │   │   ├── reliefweb-service.test.ts
+│   │   ├── report-files.test.ts
 │   │   ├── upstream-errors.test.ts
 │   │   └── vocabularies.test.ts
 │   └── tools/
 │       ├── country-codes.test.ts
 │       ├── disaster-types.test.ts
+│       ├── document-sections.test.ts
 │       ├── get-country.tool.test.ts
 │       ├── get-disaster.tool.test.ts
 │       ├── get-job.tool.test.ts
@@ -218,13 +230,17 @@ reliefweb-mcp-server/
 │       ├── markdown-parity.test.ts
 │       ├── pagination.test.ts
 │       ├── query-recovery.tool.test.ts
+│       ├── report-attachment.test.ts
 │       ├── report-facets.test.ts
 │       ├── search-disasters.tool.test.ts
+│       ├── search-filters.test.ts
 │       ├── search-jobs.tool.test.ts
+│       ├── search-options.test.ts
 │       ├── search-reports-edge.tool.test.ts
 │       ├── search-reports.tool.test.ts
 │       ├── search-training.tool.test.ts
 │       ├── security.tool.test.ts
+│       ├── source-filter.test.ts
 │       ├── training-default-scope.test.ts
 │       ├── upstream-error-data.tool.test.ts
 │       └── vocabulary-filters.tool.test.ts

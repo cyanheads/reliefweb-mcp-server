@@ -7,24 +7,24 @@
 | Name | Description | Key Inputs | Annotations |
 |:-----|:------------|:-----------|:------------|
 | `reliefweb_search_reports` | Search humanitarian reports with rich filtering by country, disaster, format, theme, date, source, and language. | `text`, `country`, `disaster_id`, `format`, `theme`, `language`, `source`, `date_from`, `date_to`, `sort`, `include_archived`, `filter`, `facets`, `limit`, `offset` | `readOnlyHint: true` |
-| `reliefweb_get_report` | Fetch a single report by ID with full body text, file attachments, linked disasters, and metadata. Outlines its sections when over the response budget. | `id`, `sections` | `readOnlyHint: true` |
-| `reliefweb_search_disasters` | Search active and historical disasters by type, country, status, and GLIDE number. | `text`, `country`, `disaster_type`, `status`, `glide`, `date_from`, `date_to`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
-| `reliefweb_get_disaster` | Fetch a disaster record by ID including description, affected countries, and linked key content. Returns a profile overview identical to the description once, as the description. Outlines its sections when over the response budget; pages a curated list's archived entries on request. | `id`, `sections`, `archive` | `readOnlyHint: true` |
-| `reliefweb_get_country` | Fetch a country profile with overview, humanitarian situation summary, key content links, and active appeals/response plans. Outlines its sections when over the response budget; pages a curated list's archived entries on request. | `iso3`, `sections`, `archive` | `readOnlyHint: true` |
+| `reliefweb_get_report` | Read a report, publisher reference, ordered files and linked disasters or extract selected PDF pages. | `id`, `sections`, `attachment` | `readOnlyHint: true` |
+| `reliefweb_search_disasters` | Search active and historical disasters by type, country, status, GLIDE number, event date and index date. | `text`, `country`, `disaster_type`, `status`, `glide`, `date_from`, `date_to`, `event_from`, `event_to`, `facets`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
+| `reliefweb_get_disaster` | Fetch a disaster record by ID including description, affected countries, and linked key content. Returns a profile overview that equals or starts the description once, as the description. Outlines its sections when over the response budget; pages a curated list's archived entries on request. | `id`, `sections`, `archive` | `readOnlyHint: true` |
+| `reliefweb_get_country` | Fetch a country profile with status, key content links, and active appeals/response plans. Outlines its sections when over the response budget; pages a curated list's archived entries on request. | `iso3`, `sections`, `archive` | `readOnlyHint: true` |
 | `reliefweb_list_countries` | List the countries and territories tracked by ReliefWeb, looked up by name or filtered by crisis status. | `text`, `crisis_only`, `limit`, `offset` | `readOnlyHint: true` |
-| `reliefweb_search_jobs` | Search humanitarian job listings by country, organization, job type, career category, and theme. | `text`, `country`, `source`, `job_type`, `career_category`, `theme`, `experience`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
+| `reliefweb_search_jobs` | Search humanitarian job listings by country, organization, job type, career category, theme, experience and posting date. | `text`, `country`, `source`, `job_type`, `career_category`, `theme`, `experience`, `date_from`, `date_to`, `facets`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
 | `reliefweb_get_job` | Fetch a job posting by ID with the full vacancy description, application instructions, dates, source, and taxonomy. Outlines its sections when over the response budget. | `id`, `sections` | `readOnlyHint: true` |
-| `reliefweb_search_training` | Search humanitarian training by country, format, date, source, career category, cost, and listing or delivery language. Defaults to training starting from now plus listings with no start date when no date bound is given. | `text`, `country`, `source`, `format`, `career_category`, `language`, `cost`, `training_language`, `date_start_from`, `date_start_to`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
+| `reliefweb_search_training` | Search humanitarian training by country, format, date, source, career category, cost, and listing or delivery language. Defaults to training starting from now plus listings with no start date without date bounds or archives. | `text`, `country`, `source`, `format`, `career_category`, `language`, `cost`, `training_language`, `date_start_from`, `date_start_to`, `facets`, `sort`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
 | `reliefweb_get_training` | Fetch a training listing by ID with the full description, registration instructions, event URL, cost and fee detail, dates, and languages. Outlines its sections when over the response budget. | `id`, `sections` | `readOnlyHint: true` |
-| `reliefweb_list_sources` | Browse source organizations that contribute content to ReliefWeb, optionally filtered by name or type. | `text`, `type`, `limit`, `offset` | `readOnlyHint: true` |
+| `reliefweb_list_sources` | Browse source organizations that contribute content to ReliefWeb, optionally filtered by name or type. | `text`, `type`, `include_archived`, `limit`, `offset` | `readOnlyHint: true` |
 
 ### Resources
 
 | URI Template | Description | Pagination |
 |:-------------|:------------|:-----------|
-| `reliefweb://reports/{id}` | Full report record by ReliefWeb ID — metadata, body, file URLs, linked disasters. Always whole, never outlined. | No |
-| `reliefweb://disasters/{id}` | Disaster record by ReliefWeb ID — type, status, affected countries, GLIDE, description, profile overview (omitted and flagged when it repeats the description), curated-link report IDs. Always whole, never outlined. | No |
-| `reliefweb://countries/{iso3}` | Country profile by ISO3 code — overview, situation summary, key content, response plans, with curated-link report IDs. Always whole, never outlined. | No |
+| `reliefweb://reports/{id}` | Full report record by ReliefWeb ID — metadata, body, publisher reference, file details and URLs, linked disasters. Always whole, never outlined. | No |
+| `reliefweb://disasters/{id}` | Disaster record by ReliefWeb ID — type, status, affected countries, GLIDE and related identifiers, description, profile overview (omitted and flagged when it equals or starts the description), curated-link report IDs. Always whole, never outlined. | No |
+| `reliefweb://countries/{iso3}` | Country profile by ISO3 code — status, key content, response plans, with curated-link report IDs. Always whole, never outlined. | No |
 
 ### Prompts
 
@@ -36,7 +36,7 @@
 
 ## Overview
 
-`reliefweb-mcp-server` exposes OCHA's ReliefWeb humanitarian information platform via MCP. ReliefWeb is the canonical source for humanitarian crisis reports, disaster data, and sector job listings — carrying content since 1996 across 200+ countries, thousands of active disasters, and contributions from 7,000+ source organizations.
+`reliefweb-mcp-server` gives agents read-only access to OCHA’s ReliefWeb reports, disaster and country profiles, vacancies, training listings and source directory.
 
 Target users: humanitarian aid workers, journalists, researchers, policy makers, and agents cross-referencing with earthquake/weather servers for disaster context.
 
@@ -53,7 +53,7 @@ Scope: read-only. No publishing API — the Publishing API requires an org-level
 - Pagination via `limit` + `offset`
 - Field selection via `fields.include` array (reduces payload from ~70KB full to a few KB list)
 - POST-body query system: `query` (full-text), `filter` (structured conditions), `sort`, `fields`, `preset`, `facets`
-- Reports go back to 1996; Jobs/Training from 2011
+- Historical searches distinguish publication, posting, indexing, event and course start dates.
 - Content types: reports, disasters, countries, jobs, training, sources
 
 ---
@@ -71,7 +71,7 @@ Scope: read-only. No publishing API — the Publishing API requires an org-level
 | Env Var | Required | Description |
 |:--------|:---------|:------------|
 | `RELIEFWEB_APP_NAME` | Yes | Pre-approved appname for the ReliefWeb API. Register at https://apidoc.reliefweb.int/parameters#appname |
-| `RELIEFWEB_CLAMP_LIMITS` | No | Defaults to `true`. Page, archive and facet limits above the maximum clamp with a notice. `false` enforces strict maxima at schema construction. |
+| `RELIEFWEB_CLAMP_LIMITS` | No | Defaults to `true`. Page, archive, attachment and facet limits above the maximum clamp with a notice. `false` enforces strict maxima at schema construction. |
 
 ---
 
@@ -121,7 +121,9 @@ Resolution to the canonical spelling, per comma-separated value:
 2. An abbreviation, on the same key: `WASH`, `CCCM`, `NFI` for themes; `ICT`, `M&E`, `HR` for career categories.
 3. A word rule: a value resolves to the one name its words pick out when every word lies inside that name and at least one lies in no other name, with `and` ignored (`Protection` → `Protection and Human Rights`, `Logistics` → `Logistics/Procurement`, `Tender` → `Tender/RFPs/EOIs`). A word shared by two names (`Food`), words drawn from two names (`Food Security`, `Health Protection`), and words whose only home is shared are rejected.
 
-A comma list whose words together pick out one name is that name (`Food, Nutrition` is `Food and Nutrition`); otherwise each value resolves on its own. `theme` and `career_category` filter the whole tag (`theme.name.exact`, `career_categories.name.exact`), and several values must all be present (AND); several `job_type` values match any (OR), since a posting carries one type. An unresolved value fails as `unknown_theme`, `unknown_career_category`, or `unknown_job_type` with the valid list. `language` and `training_language` codes are case-insensitive and sent lower-cased, the form ReliefWeb stores.
+A comma list whose words together pick out one name is that name (`Food, Nutrition` is `Food and Nutrition`); otherwise each value resolves on its own. `theme` and `career_category` filter the whole tag (`theme.name.exact`, `career_categories.name.exact`), and several values must all be present (AND); several `job_type` values match any (OR), since a posting carries one type. An unresolved value fails as `unknown_theme`, `unknown_career_category`, or `unknown_job_type` with the valid list. A blank is unset, but a nonblank list of separators fails with the field's ordinary unknown-value reason. Training format and source type accept alternate casing and punctuation while retaining their advertised enums.
+
+Listing and delivery languages resolve independently to `en`, `fr`, `es`, `ar`, `ru` or `ot` (Other). Accept the English names as well as codes. Multiple job experience levels match any requested level.
 
 ### Key Filterable Fields
 
@@ -132,15 +134,16 @@ A comma list whose words together pick out one name is that name (`Food, Nutriti
 | `format.name` | reports, training | See format values above |
 | `theme.name` | reports, jobs | Sector/cross-cutting theme; whole-tag match, see above |
 | `disaster.id` | reports | Link reports to a disaster (integer ID) |
-| `glide` | disasters | GLIDE number (global disaster ID) |
+| `glide`, `related_glide.exact` | disasters | Keep primary matching and OR a whole related identifier. Analyzed words can otherwise combine pieces of separate GLIDE numbers. |
 | `type.name` | disasters, jobs, sources | Complete disaster names use `type.name.exact`. Other searches use `type.name` for disaster words, job type or organization type. `primary_type.name` identifies the primary disaster type. |
 | `status` (disasters) | disasters | `alert`, `ongoing`, `past`, `alert-archive`. Filter directly: `{"field": "status", "value": ["alert", "ongoing"]}`. Presets already set defaults — use explicit filter only when overriding. |
 | `status` (countries) | countries | `ongoing` (active crisis) or `normal` (non-crisis). `crisis_only=true` filters to `ongoing`. |
-| `status` (sources) | sources | `active` or `inactive`. |
+| `status` (sources) | sources | `active` or `inactive` by default, plus `archive` with `include_archived`. |
 | `date.original` | reports | Source publication date |
 | `date.created` | all | ReliefWeb index date |
-| `source.shortname` | reports, jobs, training | Organization abbreviation |
-| `language.code` | reports, training | ISO 639-1, stored lower-case |
+| `date.event` | disasters | Event date, which can precede the creation of the ReliefWeb page. |
+| `source.id`, `source.shortname` | reports, jobs, training | Resolve complete names to IDs. Use word matching only with a notice when resolution fails. |
+| `language.code` | reports, training | Lowercase ReliefWeb language code |
 | `training_language.code` | training | Delivery language, independent of listing language |
 | `cost` | training | `free` or `fee-based`; missing metadata stays absent |
 | `career_categories.name` | jobs, training | Humanitarian career track; whole-tag match, see above |
@@ -151,15 +154,17 @@ A comma list whose words together pick out one name is that name (`Food, Nutriti
 
 ### `reliefweb_search_reports` — primary workflow
 
-Most humanitarians start here. A single POST to `/v2/reports` with structured filter conditions covers the 80% case.
+Report search sends named and raw filters to `/v2/reports` together. Resolving an organization can require an additional directory read.
 
 | # | Call | Purpose |
 |:--|:-----|:--------|
 | 1 | `POST /v2/reports` | Full-text + filter search with field selection |
 
-Fields requested for list view: `id`, `title`, `date.original`, `date.created`, `primary_country.name`, `primary_country.iso3`, `country.name`, `country.iso3`, `disaster.id`, `disaster.name`, `disaster.glide`, `source.shortname`, `format.name`, `theme.name`, `language.code`, `url_alias`, `file.url`, `headline.summary`. A report's linked disasters come back as `disasters: [{ id, name, glide? }]`, so a report row names the disaster ID `reliefweb_get_disaster` and the `disaster_id` filter take.
+Fields requested for list view: `id`, `title`, `date.original`, `date.created`, `primary_country.name`, `primary_country.iso3`, `country.name`, `country.iso3`, `disaster.id`, `disaster.name`, `disaster.glide`, `source.shortname`, `format.name`, `theme.name`, `language.code`, `url_alias`, `origin`, `file.url`, `headline.summary`. A report's linked disasters come back as `disasters: [{ id, name, glide? }]`, so a report row names the disaster ID `reliefweb_get_disaster` and the `disaster_id` filter take.
 
-Full body (`body`) only fetched in `reliefweb_get_report`.
+Search keeps file URLs and the original publisher reference. Detail and resource reads add ordered file metadata and the body when supplied. `fileUrls` stays selectable. The PDF selector indexes `files`, preserving sparse positions, and never accepts a caller URL. Only an explicit request downloads a file.
+
+PDF.js requests the byte ranges it needs for the selected pages. A strong ETag pins those reads to one version. If the first response ignores the range or supplies no usable validator, read a single complete response instead. Reject inconsistent ranges and enforce the 50,000,000-byte bound on the declared and actual file size. A worker extracts text in memory so cancellation can interrupt parsing. Empty extraction leaves visual content unknown.
 
 ### `reliefweb_get_country` — multi-field profile
 
@@ -171,15 +176,17 @@ Country profiles contain nested `profile` subfields with key content sections. A
 
 The `profile.key_content`, `profile.appeals_response_plans`, `profile.useful_links` sub-arrays contain the curated links ReliefWeb maintains for the country — worth surfacing directly rather than forcing a separate reports search. Only the currently-active links are surfaced from each sub-array; the `archive` halves (which run to thousands of entries for long-running crises — SYR carries 2,328 archived `key_content` links and 120 archived `appeals_response_plans`) are dropped to keep the payload within the client token budget. An `archive: { list, offset, limit }` call reads the dropped half back, one bounded page at a time, from the same upstream record. Every entry, active or archived, carries a `reportId` when its URL is a ReliefWeb node link (`https://reliefweb.int/node/<id>`, with or without `/edit`), parsed from the URL and not verified — a removed report answers `not_found` from `reliefweb_get_report`. The profile's `iso3` is returned uppercase.
 
-Like the other detail tools, the profile is returned whole under the response budget and as a section outline over it.
+The country profile supplies status and links. For narrative coverage, search the country’s reports with `format: "Situation Report"`. Keep an editorial overview only when supplied.
 
 ### `reliefweb_get_disaster` — disaster with linked content
 
-One GET (`GET /v2/disasters/{id}?appname={name}&profile=full&preset=analysis`); the analysis preset includes archived disaster records. The `profile` sub-object on disasters contains the same key content structure as country profiles (`profile.overview`, `profile.key_content`, `profile.appeals_response_plans`, `profile.useful_links`). As with `reliefweb_get_country`, only the currently-active links in each sub-array are surfaced, and the dropped `archive` halves are reachable through the same `archive` selector. The `description` and `profile.overview` prose can together run to tens of KB for major disasters; the record is returned whole under the response budget and as a section outline over it, so a caller who wants one narrative asks for it by name. When the overview is byte-identical to the description, the record carries the text once, as `description`, with `profileOverviewSameAsDescription: true` in place of `profileOverview`; an overview that differs (a prefix of the description plus link lists) is returned as stored. `sections: ["profileOverview"]` returns the stored overview. The tool and the resource share this rule. Curated-link entries carry `reportId` as on country profiles, and `primaryCountryIso3` / `countryIso3s` carry uppercase codes.
+One GET to `/v2/disasters/{id}` with `profile=full&preset=analysis` includes archived records. The tool and resource expose active curated links and their parsed report IDs, uppercase ISO3 codes, and primary and related GLIDE numbers. Use `archive` for older links.
+
+Deduplicate before sizing. Set `profileOverviewSameAsDescription` for identical texts or `profileOverviewInDescription` for a nonempty proper prefix. In both cases the default record carries the text once in `description`. A section request retains the actual overview through projection. That preserves its exact boundary even if the narrative itself includes a heading like “Useful Links”. Distinct texts remain separate.
 
 ### `reliefweb_get_job` / `reliefweb_get_training` — detail behind the archive
 
-One POST each (`POST /v2/{jobs|training}` with `{"filter": {"field": "id", "value": <id>}, "profile": "full", "preset": "analysis", "limit": 1}`). The analysis preset reaches both current and archived records. The full profile carries the fields search omits: a job's `body` and `how_to_apply`, a training's `body`, `how_to_register`, `event_url`, `fee_information`, and `city`. Training cost and delivery languages also appear in search summaries, so callers can shortlist before retrieving registration details.
+One POST each (`POST /v2/{jobs|training}` with `{"filter": {"field": "id", "value": <id>}, "profile": "full", "preset": "analysis", "limit": 1}`). The analysis preset reaches both current and archived records. The full profile carries the fields search omits: a job's `body` and `how_to_apply`, a training's `body`, `how_to_register`, `event_url` and `fee_information`. Both searches include status and cities when supplied. Training cost and delivery languages also appear in search summaries, so callers can shortlist before retrieving registration details.
 
 ---
 
@@ -187,34 +194,37 @@ One POST each (`POST /v2/{jobs|training}` with `{"filter": {"field": "id", "valu
 
 Key `.describe()` text for implementation. Every parameter needs this — list only the non-obvious ones.
 
-The advertised keys remain canonical. Framework `inputAliases` maps `query` to `text` on searches and lists and each qualified numeric ID to `id` on its detail tool. Sending both keys is an error. Country profiles use `iso3`.
+The advertised keys remain canonical. Framework `inputAliases` maps `query` to `text` on searches and lists, `type` to `disaster_type` on disaster search, and each qualified numeric ID to `id` on its detail tool. Sending both keys is an error. Country profiles use `iso3`.
 
 | Tool | Parameter | Description text |
 |:-----|:----------|:-----------------|
-| all search tools | `text` | Full-text search query. Matches against title, body, and key metadata fields. Use plain natural language or keywords. |
+| all search tools | `text` | Match all words by default. Paired typographic double quotes become straight phrase quotes. `OR` widens the search and `-word` excludes a word. Echo the query sent. |
 | reports, disasters, jobs, training search | `country` | One or more ISO 3166-1 alpha-3 country codes in any case, separated by commas or spaces (e.g., `SYR`, or `SYR,AFG`). Filters to content tagged with every listed country; the filter echo shows the normalized list (`SYR,AFG`). A name, a two-letter code, or any token that is not three letters is rejected at the schema with a message pointing to `reliefweb_list_countries` `text`. A stray comma before the first code or after the last is ignored; commas with no code (`,`, ` , `) are rejected. Blank or whitespace-only is omitted. |
 | search/list tools | `limit` | Positive integer page size, maximum 1000 applied. Above-cap values clamp with a requested/applied notice by default; `RELIEFWEB_CLAMP_LIMITS=false` rejects them. Default 10 except countries (100). Each call counts against the 1,000-calls/day quota. |
 | all search tools | `offset` | Zero-based offset for pagination. Use with `limit` and `totalCount` from the response to page through large result sets. |
-| `reliefweb_search_reports` | `facets` | One breakdown per field across the filtered result set. Each defaults to 10 buckets, maximum 100. Only `date.original` accepts `interval` (`year` or `month`). |
+| all search tools | `facets` | Count all matches once per field. Each field defaults to 10 buckets, maximum 100. Date intervals are newest first, yearly by default, optionally monthly or weekly for job postings. |
 | `reliefweb_search_reports` | `format` | Content format filter. One of: `News and Press Release`, `Situation Report`, `Map`, `Infographic`, `Analysis`, `Other`, `Assessment`, `Manual and Guideline`, `Appeal`, `UN Document`, `Evaluation and Lessons Learned`. Case, spacing, and punctuation ignored; any other value rejected with the valid list. |
 | reports and jobs search | `theme` | Sector or cross-cutting theme. Resolves to the canonical theme names (see Theme, Career-Category, and Job-Type Values): a name, an abbreviation (`WASH`, `CCCM`, `NFI`), or a word found in only one name (`Protection`). Comma-separated themes must all be present. Anything else fails as `unknown_theme` with the valid list. Matches whole theme tags. |
 | `reliefweb_search_reports` | `date_from` | Earliest publication date. Filters on `date.original` (source publication date). Accepts a bare calendar date (`2024-01-15`, resolved to start of day UTC) or a full ISO 8601 datetime in any offset, resolved to UTC. |
 | `reliefweb_search_reports` | `date_to` | Latest publication date. Pair with `date_from` for a date range. A bare calendar date resolves to end of day UTC, so the range covers it in full. |
 | `reliefweb_search_reports` | `disaster_id` | ReliefWeb numeric disaster ID. Filters to reports linked to a specific disaster. Get the ID from `reliefweb_search_disasters`. |
-| `reliefweb_search_reports` | `language` | ISO 639-1 language code (e.g., `en`, `fr`, `es`, `ar`), case-insensitive and sent lower-cased. Filters on `language.code`. |
-| `reliefweb_search_reports` | `source` | Organization short name (e.g., `UNHCR`, `OCHA`, `WFP`). Filters on `source.shortname`. |
+| reports and training search | `language` | ReliefWeb code or English name. `ot` means Other. Filter on `language.code`. |
+| reports, jobs and training search | `source` | Match the full or short name against all directory statuses. Check the whole value before treating commas as AND. Matching IDs within one name use OR. Echo short names only if reusing them resolves to the same groups of IDs. |
 | `reliefweb_search_reports` | `sort` | Sort order. Use `date.original:desc` for newest first (default), `date.original:asc` for oldest first, `score:desc` for relevance. |
 | `reliefweb_search_reports` | `include_archived` | No effect. Reports have no archived class, so every report is in scope whatever this is set to. Kept so existing calls keep working. |
-| `reliefweb_search_reports` | `filter` | Raw ReliefWeb filter object for compound conditions not covered by named params. See API docs for syntax. Example: `{"operator": "AND", "conditions": [{"field": "format.name", "value": "Map"}, {"field": "language.code", "value": "fr"}]}`. |
-| `reliefweb_search_disasters` | `disaster_type` | Canonical names match whole tags after normalization. Keep other queries as word searches so `Cyclone` spans both types and compound searches can match across tags. |
+| `reliefweb_search_reports` | `filter` | Combine named filters with raw conditions using AND. For example, `{"field":"disaster_type.name.exact","value":"Epidemic"}`. A field alone tests presence. Use `negate`, `operator` and nested `conditions` for compound searches. |
+| `reliefweb_search_disasters` | `disaster_type` | Complete names select whole tags. Preserve broad terms like `Cyclone` and compounds across tags. Reject unknown types. |
 | `reliefweb_search_disasters` | `status` | Disaster status filter. One of: `alert` (newly declared), `ongoing`, `past` (resolved), `alert-archive`. Comma-separate for multiple; case, spacing, and punctuation ignored; any other value rejected with the valid list. Default preset covers `alert`, `ongoing`, `past` — `alert-archive` additionally needs `include_archived: true`. |
-| `reliefweb_search_disasters` | `glide` | GLIDE number (global disaster identifier, e.g., `EQ-2023-000053-TUR`). Use for cross-system disaster correlation. |
+| `reliefweb_search_disasters` | `glide` | Match the primary GLIDE number or a complete related number, such as `EQ-2025-000043-THA`. |
+| `reliefweb_search_disasters` | `event_from`, `event_to` | Bound `date.event` separately from the `date_from` and `date_to` index dates. Combine the two windows with AND. |
+| `reliefweb_get_report` | `attachment` | File number and starting page are 1-based. Default to page 1 and 10 pages, maximum 100. Use `nextPage` for continuation. Mutually exclusive with `sections`. |
 | `reliefweb_get_country` | `iso3` | ISO 3166-1 alpha-3 country code: exactly three letters in any case (e.g., `SYR`, `AFG`, `UKR`), returned uppercase. Used to look up the country's ReliefWeb profile; find a code by country name with `reliefweb_list_countries` `text`. |
 | `reliefweb_list_countries` | `text` | Country name to look up. Matches whole words of the ReliefWeb country name and short name, ignoring case and accents, and every word must match: `Syria` returns `SYR`, `Congo` returns `COD` and `COG`, `Ivory Coast` and a partial word such as `Syr` match nothing. The lookup is echoed as `effectiveQuery`; a miss says no country name or short name matched. Blank is omitted. |
 | `reliefweb_list_countries` | `crisis_only` | When true, filters to countries with an active humanitarian situation (status `ongoing`). |
 | jobs and training search | `career_category` | Humanitarian career track. Resolves to the canonical category names (see Theme, Career-Category, and Job-Type Values): a name, an abbreviation (`ICT`, `M&E`, `HR`), or a word found in only one name (`Logistics`). Comma-separated categories must all be present. Anything else fails as `unknown_career_category` with the valid list. Matches whole career-category tags. |
 | `reliefweb_search_jobs` | `job_type` | Kind of engagement: `Job`, `Consultancy`, `Internship`, `Tender/RFPs/EOIs`, `Volunteer Opportunity`. A word found in only one type (`Tender`, `Volunteer`) also resolves; comma-separated types match any of them. Unknown values fail as `unknown_job_type` with the valid list. Filters on `type.name`. |
-| `reliefweb_search_jobs` | `experience` | Experience level (e.g., `0-2 years`, `3-4 years`, `5-9 years`). Filters on `experience.name`. |
+| `reliefweb_search_jobs` | `experience` | Match any chosen level on `experience.name.exact`. Accept ranges such as `3–4 years` and `10+` or `N/A`. Map a whole number of years to its level before querying. Word matching misses interior years such as 7 in `5-9 years`. |
+| `reliefweb_search_jobs` | `date_from`, `date_to` | Bound the posting date (`date.created`). A bare upper date includes that day in UTC. |
 | `reliefweb_search_jobs` | `sort` | Sort order. `date.created:desc` for newest postings first (default), `date.closing:asc` to surface roles closing soonest, `score:desc` for relevance. |
 | `reliefweb_search_jobs` | `include_archived` | Search expired postings alongside the open ones. Uses `preset=analysis`. Off by default — the open set is a small fraction of the archive. |
 | `reliefweb_search_training` | `date_start_from` | Training start date lower bound. Filters on `date.start` — use to find training starting after a given date. Accepts a bare calendar date or a full ISO 8601 datetime. Omitting both start-date bounds scopes the search to training starting from the current timestamp plus listings with no start date; a supplied bound leaves undated listings out. |
@@ -222,8 +232,9 @@ The advertised keys remain canonical. Framework `inputAliases` maps `query` to `
 | `reliefweb_search_training` | `sort` | Sort order. Defaults to `date.start:asc, date.created:desc`: soonest-starting first, then listings with no start date, newest-posted first. Alternatives: `date.start:desc` for latest-starting, `date.created:desc` for most recently posted, `score:desc` for relevance; a supplied value is sent as the only key. |
 | `reliefweb_search_training` | `include_archived` | Search concluded listings alongside the current ones. Uses `preset=analysis`. Also drops the default scope (starting from now, plus undated listings), so an otherwise unbounded search reaches the whole record, dated or not. Off by default. |
 | `reliefweb_search_training` | `cost` | `free` or `fee-based`; case, spacing, and punctuation variants resolve to the canonical value. Unknown values fail as `unknown_cost`. |
-| `reliefweb_search_training` | `training_language` | Delivery-language code, case-insensitive and sent lower-cased, filtering `training_language.code`. The separate `language` input keeps filtering the listing's `language.code`. |
+| `reliefweb_search_training` | `training_language` | Delivery-language code or English name, case-insensitive and sent lower-cased, filtering `training_language.code`. The separate `language` input keeps filtering the listing's `language.code`. |
 | `reliefweb_list_sources` | `type` | Organization type. One of: `Non-governmental Organization`, `International Organization`, `Academic and Research Institution`, `Other`, `Government`, `Media`, `Red Cross/Red Crescent Movement`. Filters on `type.name`. |
+| `reliefweb_list_sources` | `include_archived` | Include archived organizations. Echo the effective preset and filters on both surfaces. |
 
 ---
 
@@ -251,13 +262,13 @@ ReliefWeb country records have numeric IDs, but iso3 codes (`AFG`, `SYR`, `UKR`)
 
 Listing all countries (with `crisis_only` filter) and fetching a single profile are distinct agent actions with different output shapes. Consolidating them under a `mode` enum would make the parameter surface more complicated without simplifying usage.
 
-### 6. Report facets share the search request
+### 6. Facets share the search request
 
-Counts by publisher and publication date need the same query and filters as the report page. Send the requested [facets](https://apidoc.reliefweb.int/read/facets/) with that page so one call covers both. ReliefWeb applies term limits upstream but rejects a limit on date intervals. Keep the first requested intervals locally and set `more` when the slice omits any. Preserve measured zeroes and omit unavailable measurements.
+Send [facets](https://apidoc.reliefweb.int/read/facets/) alongside the page on all four searches so the same filters, including the default training scope, govern both. ReliefWeb applies term limits but rejects limits on date intervals. Request `value:desc` for dates and keep the newest intervals locally. Set `more` when older buckets remain. Preserve measured zeroes and omit unavailable counts. Use `training_language.name` for delivery-language buckets because the code facet reports missing values.
 
 ### 7. `analysis` preset for historical research
 
-The `preset=analysis` flag reaches archived disasters, expired job postings, and concluded training that `minimal`/`latest` hide. Exposed as an `include_archived` boolean on the three tools where it changes the result set — disasters, jobs, training — rather than surfacing the preset concept directly. Reports are the exception: their corpus carries no archived class, every preset returns the same records, and the parameter is inert there.
+The `analysis` preset reaches archived alerts, expired jobs, concluded training and archived organizations. Expose `include_archived` on those searches and the source directory. Reports have no separate archived class, so the parameter has no effect there.
 
 ### 8. `reliefweb_crisis_briefing` prompt over an instruction tool
 
@@ -267,16 +278,7 @@ Country-name inputs are resolved to an ISO3 code before any ISO3-filtered call: 
 
 ### 9. Oversized records outline rather than truncate, uniformly across all five by-ID detail tools
 
-A ReliefWeb document record can exceed what a client will accept — `reliefweb_get_disaster({ id: 51470 })` is about 72KB, `description` alone 36,849 chars and `profileOverview` 32,389. Returning it whole preserves the data only for clients whose limit is high enough, and truncating either hides data or silently desyncs `content[]` from `structuredContent`.
-
-The framework's outline-on-overflow primitive (`outlineOnOverflow` / `selectSections` / `formatOutline` from `@cyanheads/mcp-ts-core/utils`) is adopted as-is on all five by-ID detail tools — `reliefweb_get_country` included, since a major crisis profile is exactly the record that overflows. Under the framework's default budget the record comes back whole; over it, a complete section outline with each section's real serialized size and a re-call notice; a `sections: [...]` input re-fetches the record and projects it to those sections plus identity metadata. Nothing is truncated on any path. For `reliefweb_get_disaster` the size check runs on the record as returned, after an overview identical to the description is dropped and flagged, so a disaster whose two identical copies would overflow the budget but whose single copy fits comes back whole; a `sections` selection restores the stored overview before projecting, so `profileOverview` remains a selectable name.
-
-Shared wiring lives in `src/mcp-server/tools/document-sections.ts` — the `sections` input, the output arms, the mode resolver, and the outline renderer. That module exists so a mechanism that behaves differently between two tools cannot happen; the mechanism itself is the framework's, not a local reimplementation.
-
-Two deliberate deviations from the primitive's documented shape:
-
-- The outline arm's notice is carried on `output` as **`outlineNotice`**, not `notice`. A bare `notice` on a tool with no `enrichment` block trips the linter's `enrichment-prefer-block` advisory, which is right in general and wrong here — the outline replaces the payload, so it belongs in the main body and cannot be enrichment. The arm-scoped name also reads better in a flat object that carries domain fields beside it.
-- `OUTLINE_SECTIONS` re-wraps the framework's section entry schema with an element `.describe()`, which `describe-on-fields` requires on an array of objects and the shipped `OUTLINE_VARIANT` does not carry.
+An oversized record such as disaster 51470 can contain one large narrative and many small fields. `src/mcp-server/tools/document-sections.ts` measures UTF-8 JSON bytes and uses the framework's 24,000-byte budget across all five detail tools. Above budget, retain the complete index and add whole fields smallest first, allowing for JSON punctuation, index and notice. `outlineNotice` names every omitted field with its size. Use `selectSections` for explicit selections and `formatOutline` for the index. A selection returns complete requested values and identity metadata, even beyond the default budget.
 
 Every mode is rendered from field presence, never from `kind`, so each arm reaches `content[]` on its own terms. The `format-parity` linter is only a partial guard on that rule: it walks one synthetic sample carrying every optional field at once, but pins `kind` to a single enum member, so it flags a branch on any other member and passes a branch on that one. The per-mode tests are what close the gap.
 
@@ -313,11 +315,11 @@ The framework's `selectSections` throws `InvalidParams` (`-32602`) on a requeste
 
 | Origin | Code | When | Retryable |
 |:-------|:-----|:-----|:----------|
-| Missing/unapproved appname | `ServiceUnavailable` | API returns 403; reason `upstream_error`, with ReliefWeb's own "not using an approved appname" text quoted in the message | No — fix `RELIEFWEB_APP_NAME` config |
+| Unapproved appname | `ServiceUnavailable` | API returns 403 with reason `upstream_error`. Only safe explanations are included. | No — fix `RELIEFWEB_APP_NAME` config |
 | Rate limit exceeded | `ServiceUnavailable` | API returns 429 or daily 1,000-call quota hit; reason `upstream_error` | Yes — back off; advise caching |
 | Upstream timeout/5xx | `ServiceUnavailable` | Network failure or ReliefWeb service degraded | Yes — retry with backoff |
 | Invalid filter value | `InvalidParams` | ReliefWeb rejects the query — unrecognized sort field, invalid raw filter object, malformed date. Reason `invalid_query`; ReliefWeb's own explanation is folded into the error message so it reaches `content[]` as well as `structuredContent` | No — fix the input |
-| Impossible date or time | `InvalidParams` | Reason `invalid_date`, with the actual bound field and value. Calendar/time validation runs before UTC conversion and upstream I/O; valid zero-only `24:00` retains next-day semantics | No — fix the input |
+| Impossible date or time | `InvalidParams` | Reason `invalid_date`, with the bound field and value. Validate the calendar and time before conversion, then check that the UTC year fits four digits. Midnight at `24:00` starts the next day. | No — fix the input |
 | Unknown training cost | `InvalidParams` | Reason `unknown_cost`, with valid cost choices | No — use a listed value |
 | Unknown theme, career category, or job type | `InvalidParams` | Reason `unknown_theme`, `unknown_career_category`, or `unknown_job_type`: the value names no single entry — unknown, a word shared by several names, or words from more than one. The message lists the valid values and the accepted abbreviations | No — use a listed value |
 | Country that is not an ISO3 code | `InvalidParams` | Schema rejection of a `country` filter or `reliefweb_get_country` `iso3` that is a name, a two-letter code, or not three letters; the message points to `reliefweb_list_countries` `text`. The country resource rejects the same input as a validation error with the same pointer | No — look the code up |
@@ -325,15 +327,11 @@ The framework's `selectSections` throws `InvalidParams` (`-32602`) on a requeste
 | Empty result set | Not an error | Valid query with zero matches — return empty array with `totalCount: 0` and a broaden-your-search notice | N/A |
 | Offset past the end | Not an error | Valid query, empty page, `totalCount > 0` — the notice names `totalCount` and the last reachable page offset instead of claiming nothing matched. Applies to every tool that pages: the four search tools, `list_sources`, and `list_countries` | N/A |
 
-### Error message guidance
+### Recovery and retry policy
 
-- **403 from API**: "ReliefWeb API returned 403. Verify `RELIEFWEB_APP_NAME` is set to a pre-approved appname. Register at https://apidoc.reliefweb.int/parameters#appname"
-- **Not found**: "No {content_type} found with ID '{id}'. Verify the ID is a valid ReliefWeb numeric ID."
-- **Rate limit**: "ReliefWeb daily call quota (1,000 calls) exceeded. Results can be cached to reduce API usage."
+A request gets 20 seconds per attempt through the body read and a shared deadline of 45 seconds across retries and dependent reads. Retry transient failures with backoff. Caller cancellation ends the operation. Preserve query rejections as `invalid_query` and actual record misses as `not_found`. All tools and record resources declare `upstream_error` with recovery. Keep useful ReliefWeb explanations when safe and distinguish HTML, malformed replies and timeouts. A failed request never establishes zero matches.
 
-### Retry policy
-
-Retry on 5xx and network errors with exponential backoff. Do not retry 4xx responses — they indicate a client error the agent should resolve. The tool error contract mirrors that split: a rejected request (`InvalidParams` / `InvalidRequest` / `ValidationError`) fails as `invalid_query` and tells the caller to correct the input, while everything else — 5xx, timeouts, rate limits, auth failures, and the HTML block page — stays on `upstream_error` with the wait-and-retry guidance. Both branches quote ReliefWeb's own explanation in the error message, so it reaches `content[]` and not only `structuredContent`.
+A cached organization directory avoids repeated page walks. Build the index in ID order under the analysis preset, share concurrent loads, and publish only a complete snapshot. A failed refresh and a successful lookup with no exact match both retain the original short-name word search, with different notices.
 
 ---
 
@@ -342,7 +340,7 @@ Retry on 5xx and network errors with exponential backoff. Do not retry 4xx respo
 - **1,000 calls/day limit** — for bulk analysis tasks, users must cache results or request a limit increase from OCHA. The server exposes pagination and offsets to make efficient use of the budget.
 - **Appname approval delay** — ReliefWeb reviews appname requests manually. New users can't self-serve immediately; they must wait for OCHA approval before the server will work.
 - **No full-text body in search results** — the `body` field is large (often 10–100KB per report). It's excluded from list results and only fetched by the matching by-ID tool. Agents must call `get_report`, `get_disaster`, `get_job`, or `get_training` for document content.
-- **Sub-section outlining is out of scope** — the outline addresses top-level sections. A record whose single largest section alone exceeds the budget is returned whole (the framework short-circuits an outline of fewer than two sections), and a `sections: ["body"]` selection returns that section at full size however large it is. The mechanism bounds the default response, not every possible one.
+- **Section granularity** — an explicit selection retrieves whole fields. Use PDF pages for attached documents. The record budget does not limit the size of a requested section.
 - **Resources have no section or archive selector** — a resource read carries no way to name sections or page an archive, so `reliefweb://reports/{id}`, `reliefweb://disasters/{id}`, and `reliefweb://countries/{iso3}` always return the whole active record. Their descriptions say so and point at the tools.
 - **Archive pages are not filterable or sortable** — the archive comes back in ReliefWeb's own order and is served by offset alone. There is no upstream index over it, so any filter would mean fetching the whole list and scanning it locally, which is what pagination exists to avoid.
 - **No geospatial queries** — ReliefWeb's API filters by country, not bounding box or coordinates. Pairing with NWS/earthquake servers is the right path for geo-contextual disaster research.
@@ -389,7 +387,7 @@ https://api.reliefweb.int/v2/{content_type}?appname={RELIEFWEB_APP_NAME}
 
 Offset-based. `limit` (1–1000, default 10) + `offset` (default 0). Response includes `totalCount` for total matches.
 
-Over-cap positive integer limits clamp by default at 1000 for search/list calls and 100 for profile archives and each report facet. The applied value drives the upstream request, filter echo, local slice, and continuation arithmetic. Notices preserve empty-filter and empty-page guidance alongside the requested/applied disclosure. `RELIEFWEB_CLAMP_LIMITS=false` keeps the previous schema maxima. Zero, negative, and fractional limits are invalid in both modes. Each clamp records one log and counter increment.
+Positive integer limits clamp by default at 1,000 for searches and lists, and 100 for profile archives, PDF pages and each facet. The applied value drives the upstream request, filter echo, local slice and continuation arithmetic. Notices preserve empty-filter and empty-page guidance alongside the requested and applied limits. `RELIEFWEB_CLAMP_LIMITS=false` enforces the maxima during validation. Zero, negative and fractional limits are invalid in both modes. Each clamp records one log and counter increment.
 
 ### Profiles
 
@@ -405,11 +403,11 @@ Pass as `?profile=full` in GET requests or as `"profile": "full"` in POST body. 
 - `latest` — the same status filters plus sort by date desc
 - `analysis` — no status filters; reaches archived and expired content
 
-What the status filters exclude is per content type. Reports are unaffected — every preset returns the same records, since their `status` facet holds only `published` and `to-review` and no preset drops either. Disasters, jobs, and training each narrow under `minimal`/`latest` and open up under `analysis` (Design Decision #7).
+What the status filters exclude is per content type. Reports are unaffected — every preset returns the same records, since their `status` facet holds only `published` and `to-review` and no preset drops either. Disasters, jobs, training and sources each narrow under `minimal`/`latest` and open up under `analysis` (Design Decision #7).
 
 ### Date Formats
 
-ISO 8601: `2024-01-15T00:00:00+00:00`. Filter range uses `from`/`to` keys under `filter.value`.
+ReliefWeb requires a four-digit year, seconds and a zero offset, as in `2024-01-15T00:00:00+00:00`. Raw filter ranges use `from` and `to` under `filter.value`. Named date bounds also accept calendar dates and normalize datetimes to UTC before sending them.
 
 ### Individual Record Fetch
 
@@ -467,4 +465,7 @@ A miss is `totalCount: 0` rather than a 404.
 | 2026-11-17 | The default training scope is "starts from now OR has no start date", sorted `date.start:asc, date.created:desc` | A ReliefWeb range filter excludes every record without `date.start`, and most current listings, nearly all online courses, have none (857 of 1,007 as of 2026-11-18), so a plain start-from-now bound dropped them without a notice while `totalCount` read as the full set. The OR clause keeps them; the two-key sort puts dated listings first, soonest, then undated ones, newest-posted. `appliedFilters.undatedIncluded` marks the scope, and a supplied bound stays a plain window. |
 | 2026-11-17 | `theme` and `career_category` resolve to canonical names and match whole tags, superseding free-form `career_category` matching | The analyzed `theme.name` and `career_categories.name` fields match a record when each word of the value appears in any of its tags, so a near-miss name, or a canonical name whose words also appear in another tag, returned a plausible non-empty total built from the wrong tags (`Food Security` matched only Safety and Security records; `Coordination` also returned Camp Coordination and Camp Management). Resolving first (name, abbreviation, or a word found in only one name) and sending the `.exact` subfield makes the filter mean one tag; several values are ANDed. An ambiguous word (`Food`) or a phrase mixing names (`Food Security`) fails with the valid list rather than guessing one name. `language` and `training_language` are lower-cased because ReliefWeb stores them that way and matches case-sensitively. |
 | 2026-11-17 | The `country` filter accepts ISO3 codes only, several of them ANDed | A country name or two-letter code was uppercased and sent upstream, returning an empty page that read as "no content for that country". The schema rejects anything that is not one or more three-letter codes, with a message pointing to `reliefweb_list_countries` `text`, which makes the name lookup one call instead of a scan of the full listing. Several codes keep the existing meaning, content tagged with every listed country, and are sent as an AND list. |
-| 2026-11-17 | `reliefweb_get_disaster` and `reliefweb://disasters/{id}` return an overview identical to the description once, flagged `profileOverviewSameAsDescription` | On 1,989 of the 2,454 disasters that carry both fields (81%, measured 2026-11-17), the overview is byte-identical to the description, so every such record carried the same text twice and its outline listed two equal sections. Dropping the copy and flagging it halves the record and runs the outline check on the real size; overviews that differ (a prefix of the description plus legacy link lists) cannot be deduplicated without a split point the record does not carry, so they stay. `sections: ["profileOverview"]` still returns the stored text. Callers that read `profileOverview` must read `description` when the flag is set. |
+| 2026-11-17 | Flag identical disaster overviews with `profileOverviewSameAsDescription` | Returning identical text twice wastes the record budget. Explicit selections still need the original overview. |
+| 2026-12-31 | Flag proper prefixes with `profileOverviewInDescription` | Keep the original field until selection, so no split point needs to be inferred from the description. |
+| 2026-12-31 | Select PDF pages by ordered file position | File descriptions can distinguish a summary from a translation. A selector bound to the report keeps downloads on ReliefWeb. |
+| 2026-12-31 | Resolve organization names against archived and current source IDs | Word matches conflate organizations such as the governments of Sudan and South Sudan. Keep broader searches visible when no exact identity can be established. |
